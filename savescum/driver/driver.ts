@@ -457,28 +457,46 @@ class DynSecController {
       throw new Error("admin_not_connected");
     }
     const corr = `ds_${++this.reqCounter}`;
+    let pendingEntry: {
+      correlationData: string;
+      resolve: (resp: Record<string, unknown>) => void;
+      reject: (err: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    } | null = null;
     const respPromise = new Promise<Record<string, unknown>>((resolve, reject) => {
       const timer = setTimeout(() => {
         const idx = this.pending.findIndex((p) => p.correlationData === corr);
         if (idx >= 0) this.pending.splice(idx, 1);
         reject(new Error(`dynsec_timeout:${corr}`));
       }, timeoutMs);
-      this.pending.push({ correlationData: corr, resolve, reject, timer });
+      pendingEntry = { correlationData: corr, resolve, reject, timer };
+      this.pending.push(pendingEntry);
     });
+    // Prevent unhandled rejection if publishAsync fails before respPromise is awaited.
+    respPromise.catch(() => {});
 
-    await publishAsync(
-      this.client,
-      "$CONTROL/dynamic-security/v1",
-      JSON.stringify({ commands }),
-      {
-        qos: 1,
-        properties: {
-          correlationData: Buffer.from(corr, "utf8"),
-          responseTopic: "$CONTROL/dynamic-security/v1/response",
+    try {
+      await publishAsync(
+        this.client,
+        "$CONTROL/dynamic-security/v1",
+        JSON.stringify({ commands }),
+        {
+          qos: 1,
+          properties: {
+            correlationData: Buffer.from(corr, "utf8"),
+            responseTopic: "$CONTROL/dynamic-security/v1/response",
+          },
         },
-      },
-      timeoutMs
-    );
+        timeoutMs
+      );
+    } catch (err) {
+      if (pendingEntry) {
+        clearTimeout(pendingEntry.timer);
+        const idx = this.pending.indexOf(pendingEntry);
+        if (idx >= 0) this.pending.splice(idx, 1);
+      }
+      throw err;
+    }
 
     const resp = await respPromise;
     const responses = resp.responses;
@@ -513,8 +531,10 @@ async function main(): Promise<void> {
   const seenQos2 = new Map<string, { firstTopic: string; firstAt: number }>();
   const seenSharedQos2 = new Map<string, string>(); // id -> client ("share_a" | "share_b")
   const lwtCleanClients = new Set<string>();
+  const lwtDelayedClients = new Map<string, { createdAt: number; delaySec: number }>();
   const publishedFromB1Bridge = new Set<string>();
   const publishedFromB2Bridge = new Set<string>();
+  const confirmedPubComp = new Set<string>();
   const retainedLatestEpoch = new Map<string, number>();
 
   let seq = 0;
@@ -641,6 +661,22 @@ async function main(): Promise<void> {
 
   // Message handlers
   subB1.on("message", (topic, payload, packet) => {
+    if (topic.startsWith("lwt/delayed/")) {
+      const id = topic.slice("lwt/delayed/".length);
+      const entry = lwtDelayedClients.get(id);
+      if (entry) {
+        const elapsedMs = Date.now() - entry.createdAt;
+        if (elapsedMs < entry.delaySec * 1000 - 2000) {
+          savescum.always(
+            "lwt_will_delay_honored_on_shutdown",
+            false,
+            { broker: "broker1", topic, clientId: id, elapsedMs, delaySec: entry.delaySec },
+            { signature: "broker1_premature_will" }
+          );
+        }
+      }
+      return;
+    }
     if (topic.startsWith("lwt/clean/")) {
       const id = topic.slice("lwt/clean/".length);
       if (lwtCleanClients.has(id)) {
@@ -686,11 +722,12 @@ async function main(): Promise<void> {
       if (publishedFromB1Bridge.has(env.id)) {
         const key = `b1_self:${env.id}`;
         if (seenQos2.has(key)) {
+          const sig = confirmedPubComp.has(env.id) ? "b1_echo_post_pubcomp" : "b1_dup_inflight";
           savescum.always(
             "bridge_no_loop",
             false,
-            { broker: "broker1", id: env.id, topic },
-            { signature: "b1_echo_loop" }
+            { broker: "broker1", id: env.id, topic, confirmedPubComp: confirmedPubComp.has(env.id) },
+            { signature: sig }
           );
         } else {
           // First delivery is the local delivery on broker1 itself; second would be a bridge echo!
@@ -740,6 +777,22 @@ async function main(): Promise<void> {
   subB2.on("message", (topic, payload, packet) => {
     if (topic === "bridge/both/init") {
       bridgeInitReceived = true;
+      return;
+    }
+    if (topic.startsWith("lwt/delayed/")) {
+      const id = topic.slice("lwt/delayed/".length);
+      const entry = lwtDelayedClients.get(id);
+      if (entry) {
+        const elapsedMs = Date.now() - entry.createdAt;
+        if (elapsedMs < entry.delaySec * 1000 - 2000) {
+          savescum.always(
+            "lwt_will_delay_honored_on_shutdown",
+            false,
+            { broker: "broker2", topic, clientId: id, elapsedMs, delaySec: entry.delaySec },
+            { signature: "broker2_premature_will" }
+          );
+        }
+      }
       return;
     }
     if (topic.startsWith("lwt/clean/")) {
@@ -807,11 +860,12 @@ async function main(): Promise<void> {
       if (publishedFromB2Bridge.has(env.id)) {
         const key = `b2_self:${env.id}`;
         if (seenQos2.has(key)) {
+          const sig = confirmedPubComp.has(env.id) ? "b2_echo_post_pubcomp" : "b2_dup_inflight";
           savescum.always(
             "bridge_no_loop",
             false,
-            { broker: "broker2", id: env.id, topic },
-            { signature: "b2_echo_loop" }
+            { broker: "broker2", id: env.id, topic, confirmedPubComp: confirmedPubComp.has(env.id) },
+            { signature: sig }
           );
         } else {
           seenQos2.set(key, { firstTopic: topic, firstAt: Date.now() });
@@ -1313,12 +1367,14 @@ async function main(): Promise<void> {
           const body = makePayload(id, "bridge_b1_to_b2", "pub_b1", seq);
           savescum.op("bridge_both_b1_to_b2", { seq });
           await publishAsync(pubB1, `bridge/both/b1/${seq % 6}`, body, { qos: 2 });
+          confirmedPubComp.add(id);
         } else if (dir === 1 && pubB2.connected) {
           const id = `br_b2_both_${++seq}`;
           publishedFromB2Bridge.add(id);
           const body = makePayload(id, "bridge_b2_to_b1", "pub_b2", seq);
           savescum.op("bridge_both_b2_to_b1", { seq });
           await publishAsync(pubB2, `bridge/both/b2/${seq % 6}`, body, { qos: 2 });
+          confirmedPubComp.add(id);
         } else if (dir === 2 && pubB1.connected) {
           const id = `br_in_${++seq}`;
           const body = makePayload(id, "bridge_in", "pub_b1", seq);
@@ -1390,38 +1446,67 @@ async function main(): Promise<void> {
           await publishAsync(pubB1, `shared/${seq % 6}`, body, { qos: 2 });
         }
       } else if (chosen === "lwt") {
-        const abrupt = savescum.drawBool(0.5);
+        const mode = savescum.drawInt(0, 2); // 0=clean, 1=abrupt, 2=delayed_will_on_shutdown
         const useB1 = savescum.drawBool(0.5);
         const url = useB1 ? `mqtt://${BROKER1_HOST}:1883` : `mqtt://${BROKER2_HOST}:1883`;
         const auth = useB1 ? { username: WORKER_USER, password: WORKER_PASS } : {};
-        const cid = `lwt_${abrupt ? "abrupt" : "clean"}_${++seq}`;
-        const willTopic = abrupt ? `lwt/abrupt/${cid}` : `lwt/clean/${cid}`;
-        if (!abrupt) lwtCleanClients.add(cid);
-        savescum.op("lwt_cycle", { broker: useB1 ? "b1" : "b2", abrupt });
-        const { client } = await connectClient(url, {
-          clientId: cid,
-          clean: true,
-          will: {
-            topic: willTopic,
-            payload: Buffer.from(`will:${cid}`),
-            qos: 1,
-            retain: false,
-            properties: { willDelayInterval: abrupt ? 1 : 0 },
-          },
-          ...auth,
-        });
-        if (abrupt) {
-          // Forcibly destroy underlying TCP socket without sending MQTT DISCONNECT
-          const stream = (client as unknown as { stream?: { destroy?: () => void } }).stream;
-          if (stream?.destroy) {
-            stream.destroy();
-          }
-          client.end(true);
-          savescum.reachable("lwt_abrupt_socket_destroyed");
-        } else {
+        if (mode === 2) {
+          const cid = `lwt_delayed_${++seq}`;
+          const willTopic = `lwt/delayed/${cid}`;
+          lwtDelayedClients.set(cid, { createdAt: Date.now(), delaySec: 60 });
+          savescum.op("lwt_delayed_connect", { broker: useB1 ? "b1" : "b2", delaySec: 60 });
+          const { client } = await connectClient(url, {
+            clientId: cid,
+            clean: false,
+            properties: { sessionExpiryInterval: 120 },
+            will: {
+              topic: willTopic,
+              payload: Buffer.from(`delayed_will:${cid}`),
+              qos: 1,
+              retain: false,
+              properties: { willDelayInterval: 60 },
+            },
+            ...auth,
+          });
+          // Stay connected briefly (so SIGTERM during this window tests willDelayInterval persistence)
+          await sleep(180);
           await endCleanAsync(client);
-          savescum.always("lwt_no_false_fire_on_clean_disconnect", true);
-          savescum.reachable("lwt_clean_disconnected");
+          savescum.always("lwt_will_delay_honored_on_shutdown", true);
+          savescum.reachable("lwt_delayed_cycle_done");
+        } else {
+          const abrupt = mode === 1;
+          const cid = `lwt_${abrupt ? "abrupt" : "clean"}_${++seq}`;
+          const willTopic = abrupt ? `lwt/abrupt/${cid}` : `lwt/clean/${cid}`;
+          savescum.op("lwt_cycle", { broker: useB1 ? "b1" : "b2", abrupt });
+          const { client } = await connectClient(url, {
+            clientId: cid,
+            clean: true,
+            will: {
+              topic: willTopic,
+              payload: Buffer.from(`will:${cid}`),
+              qos: 1,
+              retain: false,
+              properties: { willDelayInterval: abrupt ? 1 : 0 },
+            },
+            ...auth,
+          });
+          if (abrupt) {
+            const stream = (client as unknown as { stream?: { destroy?: () => void } }).stream;
+            if (stream?.destroy) {
+              stream.destroy();
+            }
+            client.end(true);
+            savescum.reachable("lwt_abrupt_socket_destroyed");
+          } else {
+            if (client.connected) {
+              lwtCleanClients.add(cid);
+              await endCleanAsync(client);
+              savescum.always("lwt_no_false_fire_on_clean_disconnect", true);
+              savescum.reachable("lwt_clean_disconnected");
+            } else {
+              client.end(true);
+            }
+          }
         }
       } else if (chosen === "ws_fragmented") {
         const useB1 = savescum.drawBool(0.5);

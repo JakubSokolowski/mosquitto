@@ -7,7 +7,7 @@ services:
       dockerfile: savescum/broker/Dockerfile
     entrypoint: ["/usr/local/bin/entrypoint-broker1.sh"]
     environment:
-      ASAN_OPTIONS: "exitcode=66:abort_on_error=0:detect_leaks=1:detect_odr_violation=0:symbolize=1:print_stats=0"
+      ASAN_OPTIONS: "exitcode=66:abort_on_error=0:detect_leaks=1:detect_odr_violation=0:quarantine_size_mb=16:symbolize=1:print_stats=0"
       UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1:exitcode=66"
       ASAN_SYMBOLIZER_PATH: "/usr/bin/llvm-symbolizer"
     volumes:
@@ -34,7 +34,7 @@ services:
       dockerfile: savescum/broker/Dockerfile
     entrypoint: ["/usr/local/bin/entrypoint-broker2.sh"]
     environment:
-      ASAN_OPTIONS: "exitcode=66:abort_on_error=0:detect_leaks=1:detect_odr_violation=0:symbolize=1:print_stats=0"
+      ASAN_OPTIONS: "exitcode=66:abort_on_error=0:detect_leaks=1:detect_odr_violation=0:quarantine_size_mb=16:symbolize=1:print_stats=0"
       UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1:exitcode=66"
       ASAN_SYMBOLIZER_PATH: "/usr/bin/llvm-symbolizer"
     volumes:
