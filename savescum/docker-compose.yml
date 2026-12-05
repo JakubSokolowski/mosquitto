@@ -1,0 +1,87 @@
+name: mosquitto-eval
+
+services:
+  broker1:
+    build:
+      context: ..
+      dockerfile: savescum/broker/Dockerfile
+    entrypoint: ["/usr/local/bin/entrypoint-broker1.sh"]
+    environment:
+      ASAN_OPTIONS: "exitcode=66:abort_on_error=0:detect_leaks=1:detect_odr_violation=0:symbolize=1:print_stats=0"
+      UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1:exitcode=66"
+      ASAN_SYMBOLIZER_PATH: "/usr/bin/llvm-symbolizer"
+    volumes:
+      - broker1_data:/var/lib/mosquitto
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 1883 && nc -z 127.0.0.1 9001"]
+      interval: 200ms
+      timeout: 1s
+      retries: 50
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    labels:
+      savescum.faults.assert_graceful_shutdown: "true"
+      savescum.resources: "true"
+      savescum.resources.interval_ms: "250"
+      savescum.resources.max_fd_growth: "64"
+      savescum.resources.max_thread_growth: "16"
+      savescum.resources.max_rss_growth_mib: "96"
+
+  broker2:
+    build:
+      context: ..
+      dockerfile: savescum/broker/Dockerfile
+    entrypoint: ["/usr/local/bin/entrypoint-broker2.sh"]
+    environment:
+      ASAN_OPTIONS: "exitcode=66:abort_on_error=0:detect_leaks=1:detect_odr_violation=0:symbolize=1:print_stats=0"
+      UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1:exitcode=66"
+      ASAN_SYMBOLIZER_PATH: "/usr/bin/llvm-symbolizer"
+    volumes:
+      - broker2_data:/var/lib/mosquitto
+    depends_on:
+      broker1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 1883 && nc -z 127.0.0.1 9001"]
+      interval: 200ms
+      timeout: 1s
+      retries: 50
+    labels:
+      savescum.faults.assert_graceful_shutdown: "true"
+      savescum.resources: "true"
+      savescum.resources.interval_ms: "250"
+      savescum.resources.max_fd_growth: "64"
+      savescum.resources.max_thread_growth: "16"
+      savescum.resources.max_rss_growth_mib: "96"
+
+  driver:
+    build:
+      context: ./driver
+      dockerfile: Dockerfile
+    environment:
+      BROKER1_HOST: "broker1"
+      BROKER2_HOST: "broker2"
+    depends_on:
+      broker1:
+        condition: service_healthy
+      broker2:
+        condition: service_healthy
+    labels:
+      savescum.role: driver
+      savescum.setup_complete: manual
+      savescum.faults.target: "false"
+      savescum.faults.initial_delay_ms: "250"
+      savescum.faults.min_interval_ms: "400"
+      savescum.faults.max_interval_ms: "1500"
+      savescum.faults.restart_delay_ms: "150"
+      savescum.faults.sigterm_grace_ms: "3000"
+      savescum.faults.clock_jump_min_ms: "2000"
+      savescum.faults.clock_jump_max_ms: "15000"
+      savescum.faults.power_loss_mode: "mixed"
+      savescum.faults.power_loss_volume_mib: "64"
+      savescum.faults.swarm: "true"
+
+volumes:
+  broker1_data: {}
+  broker2_data: {}
