@@ -2,7 +2,7 @@ import * as crypto from "node:crypto";
 import * as net from "node:net";
 import mqtt from "mqtt";
 import type { IClientOptions, IConnackPacket, IPublishPacket, MqttClient } from "mqtt";
-import * as savescum from "./savescum.ts";
+import * as savescum from "@jakubsokolowski/savescum";
 
 const BROKER1_HOST = process.env.BROKER1_HOST ?? "broker1";
 const BROKER2_HOST = process.env.BROKER2_HOST ?? "broker2";
