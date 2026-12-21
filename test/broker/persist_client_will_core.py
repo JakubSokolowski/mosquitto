@@ -63,7 +63,7 @@ def do_test(
         + (f" and disconnect rc = {disconnect_rc}" if disconnect_rc is not None else "")
     )
 
-    def check_will_received(do_subscribe: bool, expect_will_publish=bool):
+    def check_will_received(do_subscribe: bool, expect_will_publish=bool, dup: bool = False):
         nonlocal mid
         # Reconnect client, it should have a session
         subscriber_sock = connect_client(
@@ -81,6 +81,7 @@ def do_test(
                 will_qos,
                 will_payload,
                 will_retain and do_subscribe,
+                dup=dup,
                 mid=mid,
                 proto_ver=proto_ver,
                 properties=will_properties,
@@ -202,8 +203,12 @@ def do_test(
         # Restart broker
         broker = mosq_test.start_broker(filename=conf_file, use_conf=True, port=port)
 
+        # If the will was already sent to the subscriber before the broker was killed
+        # then this is a redelivery, so dup must be set.
         check_will_received(
-            do_subscribe=False, expect_will_publish=will_qos > 0 and not will_delayed
+            do_subscribe=False,
+            expect_will_publish=will_qos > 0 and not will_delayed,
+            dup=will_sent,
         )
         check_will_received(
             do_subscribe=True, expect_will_publish=will_retain and not will_delayed
