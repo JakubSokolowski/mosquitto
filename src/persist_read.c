@@ -35,6 +35,7 @@ Contributors:
 #include "mosquitto_broker_internal.h"
 #include "persist.h"
 #include "util_mosq.h"
+#include "will_mosq.h"
 
 uint32_t db_version;
 
@@ -406,6 +407,51 @@ static int persist__sub_chunk_restore(FILE *db_fptr)
 }
 
 
+static int persist__will_chunk_restore(FILE *db_fptr, uint32_t length)
+{
+	struct P_will chunk;
+	struct mosquitto *context;
+	int rc;
+
+	memset(&chunk, 0, sizeof(struct P_will));
+
+	rc = persist__chunk_will_read_v56(db_fptr, &chunk, length);
+	if(rc){
+		return rc;
+	}
+
+	context = persist__find_or_add_context(chunk.clientid, 0);
+	if(!context){
+		rc = MOSQ_ERR_NOMEM;
+		goto cleanup;
+	}
+
+	context->will_delay_interval = chunk.F.will_delay_interval;
+	context->will_delay_time = chunk.F.will_delay_time;
+	if(chunk.properties && context->protocol != mosq_p_mqtt5){
+		context->protocol = mosq_p_mqtt5;
+	}
+	rc = will__set(context, chunk.topic, (int)chunk.F.payloadlen, chunk.payload,
+			chunk.F.qos, chunk.F.retain, chunk.properties);
+	if(rc == MOSQ_ERR_SUCCESS){
+		chunk.properties = NULL;
+		if(context->will){
+			context->will->expiry_interval = chunk.F.expiry_interval;
+		}
+		if(context->will_delay_interval > 0){
+			will_delay__add_from_persistence(context, chunk.F.will_delay_time);
+		}
+	}
+
+cleanup:
+	mosquitto_FREE(chunk.clientid);
+	mosquitto_FREE(chunk.topic);
+	mosquitto_FREE(chunk.payload);
+	mosquitto_property_free_all(&chunk.properties);
+	return rc;
+}
+
+
 int persist__chunk_header_read(FILE *db_fptr, uint32_t *chunk, uint32_t *length)
 {
 	if(db_version == 6 || db_version == 5){
@@ -535,6 +581,14 @@ int persist__restore(void)
 
 				case DB_CHUNK_CLIENT:
 					rc = persist__client_chunk_restore(fptr);
+					if(rc){
+						fclose(fptr);
+						return rc;
+					}
+					break;
+
+				case DB_CHUNK_WILL:
+					rc = persist__will_chunk_restore(fptr, length);
 					if(rc){
 						fclose(fptr);
 						return rc;

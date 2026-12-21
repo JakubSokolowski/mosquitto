@@ -4,6 +4,7 @@
 #include "mosquitto_broker_internal.h"
 #include "mosquitto_internal.h"
 #include "util_mosq.h"
+#include "will_mosq.h"
 
 #ifndef UNUSED
 #  define UNUSED(A) (void)(A)
@@ -66,4 +67,18 @@ void db__msg_add_to_queued_stats(struct mosquitto_msg_data *msg_data, struct mos
 int session_expiry__add_from_persistence(struct mosquitto *context, time_t expiry_time)
 {
 	UNUSED(context); UNUSED(expiry_time); return 0;
+}
+
+
+int will_delay__add_from_persistence(struct mosquitto *context, time_t delay_time)
+{
+	UNUSED(context); UNUSED(delay_time); return 0;
+}
+
+
+int will__set(struct mosquitto *mosq, const char *topic, int payloadlen, const void *payload, int qos, bool retain, mosquitto_property *properties)
+{
+	UNUSED(mosq); UNUSED(topic); UNUSED(payloadlen); UNUSED(payload); UNUSED(qos); UNUSED(retain);
+	mosquitto_property_free_all(&properties);
+	return 0;
 }

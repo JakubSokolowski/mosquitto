@@ -280,4 +280,80 @@ error:
 	return rc;
 }
 
+
+int persist__chunk_will_read_v56(FILE *db_fptr, struct P_will *chunk, uint32_t length)
+{
+	int rc = 0;
+	mosquitto_property *properties = NULL;
+	struct mosquitto__packet_in prop_packet;
+	size_t fixed_and_var;
+
+	memset(&prop_packet, 0, sizeof(struct mosquitto__packet_in));
+
+	if(length < sizeof(struct PF_will)){
+		return MOSQ_ERR_INVAL;
+	}
+	read_e(db_fptr, &chunk->F, sizeof(struct PF_will));
+	chunk->F.will_delay_interval = ntohl(chunk->F.will_delay_interval);
+	chunk->F.expiry_interval = ntohl(chunk->F.expiry_interval);
+	chunk->F.payloadlen = ntohl(chunk->F.payloadlen);
+	chunk->F.id_len = ntohs(chunk->F.id_len);
+	chunk->F.topic_len = ntohs(chunk->F.topic_len);
+
+	if(chunk->F.id_len == 0 || chunk->F.topic_len == 0 || chunk->F.payloadlen > UINT16_MAX){
+		return MOSQ_ERR_INVAL;
+	}
+
+	fixed_and_var = sizeof(struct PF_will) + chunk->F.id_len + chunk->F.topic_len + chunk->F.payloadlen;
+	if(length < fixed_and_var){
+		return MOSQ_ERR_INVAL;
+	}
+	length -= (uint32_t)fixed_and_var;
+	if(length > MQTT_MAX_PAYLOAD){
+		return MOSQ_ERR_INVAL;
+	}
+
+	rc = persist__read_string_len(db_fptr, &chunk->clientid, chunk->F.id_len);
+	if(rc){
+		goto error;
+	}
+	rc = persist__read_string_len(db_fptr, &chunk->topic, chunk->F.topic_len);
+	if(rc){
+		goto error;
+	}
+	if(chunk->F.payloadlen > 0){
+		chunk->payload = mosquitto_malloc(chunk->F.payloadlen+1);
+		if(chunk->payload == NULL){
+			rc = MOSQ_ERR_NOMEM;
+			goto error;
+		}
+		read_e(db_fptr, chunk->payload, chunk->F.payloadlen);
+		((uint8_t *)chunk->payload)[chunk->F.payloadlen] = 0;
+	}
+	if(length > 0){
+		prop_packet.remaining_length = length;
+		prop_packet.payload = mosquitto_malloc(length);
+		if(!prop_packet.payload){
+			rc = MOSQ_ERR_NOMEM;
+			goto error;
+		}
+		read_e(db_fptr, prop_packet.payload, length);
+		rc = property__read_all(CMD_WILL, &prop_packet, &properties);
+		mosquitto_FREE(prop_packet.payload);
+		if(rc){
+			goto error;
+		}
+	}
+	chunk->properties = properties;
+
+	return MOSQ_ERR_SUCCESS;
+error:
+	mosquitto_FREE(chunk->clientid);
+	mosquitto_FREE(chunk->topic);
+	mosquitto_FREE(chunk->payload);
+	mosquitto_FREE(prop_packet.payload);
+	mosquitto_property_free_all(&properties);
+	return rc;
+}
+
 #endif

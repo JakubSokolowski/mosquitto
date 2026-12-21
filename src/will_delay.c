@@ -23,6 +23,7 @@ Contributors:
 #include <utlist.h>
 
 #include "mosquitto_broker_internal.h"
+#include "will_mosq.h"
 
 static struct will_delay_list *delay_list = NULL;
 static time_t last_check = 0;
@@ -66,6 +67,39 @@ int will_delay__add(struct mosquitto *context)
 }
 
 
+int will_delay__add_from_persistence(struct mosquitto *context, time_t delay_time)
+{
+	struct will_delay_list *item;
+
+	if(context->will_delay_entry){
+		return MOSQ_ERR_SUCCESS;
+	}
+
+	item = mosquitto_calloc(1, sizeof(struct will_delay_list));
+	if(!item){
+		return MOSQ_ERR_NOMEM;
+	}
+
+	item->context = context;
+	context->will_delay_entry = item;
+	if(delay_time > 0){
+		item->context->will_delay_time = delay_time;
+	}else{
+		item->context->will_delay_time = db.now_real_s + item->context->will_delay_interval;
+	}
+
+	DL_INSERT_INORDER(delay_list, item, will_delay__cmp);
+
+	if(item->context->will_delay_time > db.now_real_s){
+		loop__update_next_event((item->context->will_delay_time - db.now_real_s)*1000);
+	}else{
+		loop__update_next_event(0);
+	}
+
+	return MOSQ_ERR_SUCCESS;
+}
+
+
 /* Call on broker shutdown only */
 void will_delay__send_all(void)
 {
@@ -82,6 +116,23 @@ void will_delay__send_all(void)
 		context->will_delay_interval = 0;
 		context->will_delay_entry = NULL;
 		context__send_will(context);
+	}
+}
+
+
+/* Call on broker shutdown only, after persistence backup */
+void will_delay__remove_all(void)
+{
+	struct will_delay_list *item, *tmp;
+
+	DL_FOREACH_SAFE(delay_list, item, tmp){
+		struct mosquitto *context = item->context;
+
+		DL_DELETE(delay_list, item);
+		mosquitto_FREE(item);
+
+		context->will_delay_entry = NULL;
+		will__clear(context);
 	}
 }
 
@@ -107,8 +158,12 @@ void will_delay__check(void)
 			mosquitto_FREE(item);
 
 			context->will_delay_interval = 0;
+			context->will_delay_time = 0;
 			context->will_delay_entry = NULL;
 			context__send_will(context);
+			if(context->is_persisted){
+				plugin_persist__handle_client_update(context);
+			}
 
 			if(context->session_expiry_interval == MQTT_SESSION_EXPIRY_IMMEDIATE){
 				context__add_to_disused(context);

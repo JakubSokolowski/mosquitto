@@ -245,4 +245,63 @@ error:
 	log__printf(NULL, MOSQ_LOG_ERR, "Error: %s.", strerror(errno));
 	return 1;
 }
+
+
+int persist__chunk_will_write_v6(FILE *db_fptr, struct P_will *chunk)
+{
+	struct PF_header header;
+	uint16_t id_len = chunk->F.id_len;
+	uint16_t topic_len = chunk->F.topic_len;
+	uint32_t payloadlen = chunk->F.payloadlen;
+	uint32_t proplen = 0;
+	int rc;
+
+	if(chunk->properties){
+		proplen += mosquitto_property_get_remaining_length(chunk->properties);
+	}
+
+	chunk->F.will_delay_interval = htonl(chunk->F.will_delay_interval);
+	chunk->F.expiry_interval = htonl(chunk->F.expiry_interval);
+	chunk->F.payloadlen = htonl(chunk->F.payloadlen);
+	chunk->F.id_len = htons(chunk->F.id_len);
+	chunk->F.topic_len = htons(chunk->F.topic_len);
+
+	header.chunk = htonl(DB_CHUNK_WILL);
+	header.length = htonl((uint32_t)sizeof(struct PF_will) +
+			id_len + topic_len + payloadlen + proplen);
+
+	write_e(db_fptr, &header, sizeof(struct PF_header));
+	write_e(db_fptr, &chunk->F, sizeof(struct PF_will));
+	write_e(db_fptr, chunk->clientid, id_len);
+	write_e(db_fptr, chunk->topic, topic_len);
+	if(payloadlen){
+		write_e(db_fptr, chunk->payload, (unsigned int)payloadlen);
+	}
+	if(chunk->properties){
+		if(proplen > 0){
+			struct mosquitto__packet *prop_packet = mosquitto_calloc(1, sizeof(struct mosquitto__packet)+proplen);
+			if(prop_packet == NULL){
+				return MOSQ_ERR_NOMEM;
+			}
+			prop_packet->remaining_length = proplen;
+			prop_packet->packet_length = proplen;
+			rc = property__write_all(prop_packet, chunk->properties, true);
+			if(rc){
+				mosquitto_FREE(prop_packet);
+				return rc;
+			}
+
+			if(fwrite(prop_packet->payload, 1, proplen, db_fptr) != proplen){
+				mosquitto_FREE(prop_packet);
+				goto error;
+			}
+			mosquitto_FREE(prop_packet);
+		}
+	}
+
+	return MOSQ_ERR_SUCCESS;
+error:
+	log__printf(NULL, MOSQ_LOG_ERR, "Error: %s.", strerror(errno));
+	return 1;
+}
 #endif

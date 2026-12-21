@@ -24,6 +24,7 @@ Contributors:
 
 #include "mosquitto_broker_internal.h"
 #include "sys_tree.h"
+#include "will_mosq.h"
 
 static struct session_expiry_list *expiry_list = NULL;
 static time_t last_check = 0;
@@ -171,6 +172,9 @@ void session_expiry__remove_all(void)
 		context->session_expiry_interval = MQTT_SESSION_EXPIRY_IMMEDIATE;
 		context->will_delay_interval = 0;
 		will_delay__remove(context);
+		if(db.shutdown){
+			will__clear(context);
+		}
 		context__disconnect(context, -1);
 	}
 }

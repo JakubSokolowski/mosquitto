@@ -333,17 +333,36 @@ static void report_features(void)
 }
 
 
+static bool persistence_enabled(void)
+{
+#ifdef WITH_PERSISTENCE
+	if(db.config && db.config->persistence){
+		return true;
+	}
+#endif
+	if(db.config && (db.config->security_options.plugin_callbacks.persist_client_add != NULL
+			|| db.config->security_options.plugin_callbacks.persist_will_add != NULL)){
+		return true;
+	}
+	return false;
+}
+
+
 static void post_shutdown_cleanup(void)
 {
 	struct mosquitto *ctxt, *ctxt_tmp;
+	bool persist = persistence_enabled();
 
-	/* FIXME - this isn't quite right, all wills with will delay zero should be
-	 * sent now, but those with positive will delay should be persisted and
-	 * restored, pending the client reconnecting in time. */
+	/* All wills with will delay zero (or zero session expiry) are sent now.
+	 * Those with positive will delay and positive session expiry are queued in
+	 * will_delay so that, when persistence is enabled, they are persisted and
+	 * restored on restart, pending the client reconnecting in time. */
 	HASH_ITER(hh_id, db.contexts_by_id, ctxt, ctxt_tmp){
 		context__send_will(ctxt);
 	}
-	will_delay__send_all();
+	if(!persist){
+		will_delay__send_all();
+	}
 	session_expiry__add_on_shutdown();
 
 	/* Set to true only after persistence events have been processed */
@@ -355,6 +374,7 @@ static void post_shutdown_cleanup(void)
 #ifdef WITH_PERSISTENCE
 	persist__backup(true);
 #endif
+	will_delay__remove_all();
 	session_expiry__remove_all();
 
 	listeners__stop();

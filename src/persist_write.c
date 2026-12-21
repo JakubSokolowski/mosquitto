@@ -203,6 +203,29 @@ static int persist__client_save(FILE *db_fptr)
 				return rc;
 			}
 
+			if(context->will && context->will->msg.topic && context->will_delay_interval > 0){
+				struct P_will will_chunk;
+
+				memset(&will_chunk, 0, sizeof(struct P_will));
+				will_chunk.F.will_delay_time = context->will_delay_time;
+				will_chunk.F.will_delay_interval = context->will_delay_interval;
+				will_chunk.F.expiry_interval = context->will->expiry_interval;
+				will_chunk.F.payloadlen = (uint32_t)context->will->msg.payloadlen;
+				will_chunk.F.id_len = (uint16_t)strlen(context->id);
+				will_chunk.F.topic_len = (uint16_t)strlen(context->will->msg.topic);
+				will_chunk.F.qos = (uint8_t)context->will->msg.qos;
+				will_chunk.F.retain = (uint8_t)context->will->msg.retain;
+				will_chunk.clientid = context->id;
+				will_chunk.topic = context->will->msg.topic;
+				will_chunk.payload = context->will->msg.payload;
+				will_chunk.properties = context->will->properties;
+
+				rc = persist__chunk_will_write_v6(db_fptr, &will_chunk);
+				if(rc){
+					return rc;
+				}
+			}
+
 			if(persist__client_messages_save(db_fptr, context, context->msgs_in.inflight)){
 				return 1;
 			}

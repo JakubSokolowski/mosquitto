@@ -907,6 +907,8 @@ BROKER_EXPORT const char *mosquitto_persistence_location(void)
 BROKER_EXPORT int mosquitto_client_will_set(const char *clientid, const char *topic, int payloadlen, const void *payload, int qos, bool retain, mosquitto_property *properties)
 {
 	struct mosquitto *mosq = mosquitto_client(clientid);
+	int rc;
+
 	if(!mosq){
 		return MOSQ_ERR_NOT_FOUND;
 	}
@@ -916,5 +918,10 @@ BROKER_EXPORT int mosquitto_client_will_set(const char *clientid, const char *to
 		}
 		mosq->protocol = mosq_p_mqtt5;
 	}
-	return will__set(mosq, topic, payloadlen, payload, qos, retain, properties);
+	rc = will__set(mosq, topic, payloadlen, payload, qos, retain, properties);
+	if(rc == MOSQ_ERR_SUCCESS && !net__is_connected(mosq)
+			&& mosq->session_expiry_interval > 0 && mosq->will_delay_interval > 0){
+		will_delay__add_from_persistence(mosq, mosq->will_delay_time);
+	}
+	return rc;
 }

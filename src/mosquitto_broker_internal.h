@@ -990,8 +990,10 @@ int proxy_v1__read(struct mosquitto *context);
  * Will delay
  * ============================================================ */
 int will_delay__add(struct mosquitto *context);
+int will_delay__add_from_persistence(struct mosquitto *context, time_t delay_time);
 void will_delay__check(void);
 void will_delay__send_all(void);
+void will_delay__remove_all(void);
 void will_delay__remove(struct mosquitto *mosq);
 
 /* ============================================================

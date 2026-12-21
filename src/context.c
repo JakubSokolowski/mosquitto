@@ -187,10 +187,14 @@ void context__cleanup(struct mosquitto *context, bool force_free)
 
 	mosquitto_FREE(context->address);
 
-	/* clear will delay interval so the will is actually sent and not just
-	 * added with will_delay__add */
-	context->will_delay_interval = 0;
-	context__send_will(context);
+	if(db.shutdown){
+		will__clear(context);
+	}else{
+		/* clear will delay interval so the will is actually sent and not just
+		 * added with will_delay__add */
+		context->will_delay_interval = 0;
+		context__send_will(context);
+	}
 
 	if(context->id){
 		context__remove_from_by_id(context);
