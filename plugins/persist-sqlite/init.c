@@ -357,7 +357,8 @@ static int prepare_statements(struct mosquitto_sqlite *ms)
 
 
 	rc = sqlite3_prepare_v3(ms->db,
-			"UPDATE client_msgs SET state=?,dup=? WHERE client_id=? AND store_id=?",
+			"UPDATE client_msgs SET state=?,dup=? "
+			"WHERE client_id=? AND store_id=? AND direction=? AND mid=?",
 			-1, SQLITE_PREPARE_PERSISTENT,
 			&ms->client_msg_update_stmt, NULL);
 	if(rc){

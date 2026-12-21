@@ -26,6 +26,31 @@ Contributors:
 #include "persist_sqlite.h"
 
 
+/* Commit everything in the current transaction, then start a new one. */
+int persist_sqlite__commit(struct mosquitto_sqlite *ms)
+{
+	int rc;
+
+	/* If an earlier error has caused SQLite to roll back and close the
+	 * transaction there is nothing to end. */
+	if(!sqlite3_get_autocommit(ms->db)){
+		rc = sqlite3_exec(ms->db, "END;", NULL, NULL, NULL);
+		if(rc != SQLITE_OK){
+			mosquitto_log_printf(MOSQ_LOG_ERR, "Sqlite persistence: Error committing transaction: %s", sqlite3_errstr(rc));
+			if(sqlite3_get_autocommit(ms->db)){
+				sqlite3_exec(ms->db, "BEGIN;", NULL, NULL, NULL);
+			}
+			/* event_count is left as is so the commit is retried at the next tick. */
+			return MOSQ_ERR_UNKNOWN;
+		}
+	}
+	ms->event_count = 0;
+	sqlite3_exec(ms->db, "BEGIN;", NULL, NULL, NULL);
+
+	return MOSQ_ERR_SUCCESS;
+}
+
+
 int persist_sqlite__tick_cb(int event, void *event_data, void *userdata)
 {
 	struct mosquitto_evt_tick *ed = event_data;
@@ -34,9 +59,7 @@ int persist_sqlite__tick_cb(int event, void *event_data, void *userdata)
 	UNUSED(event);
 
 	if(ms->event_count > 0){
-		ms->event_count = 0;
-		sqlite3_exec(ms->db, "END;", NULL, NULL, NULL);
-		sqlite3_exec(ms->db, "BEGIN;", NULL, NULL, NULL);
+		persist_sqlite__commit(ms);
 	}
 
 	ed->next_s = ms->flush_period;

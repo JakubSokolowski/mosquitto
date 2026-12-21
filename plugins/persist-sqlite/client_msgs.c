@@ -23,6 +23,9 @@ Contributors:
 #include "mosquitto/broker.h"
 #include "persist_sqlite.h"
 
+/* From enum mosquitto_msg_state. These values are stored in the database. */
+#define MSG_STATE_WAIT_FOR_PUBCOMP 9
+
 
 int persist_sqlite__client_msg_add_cb(int event, void *event_data, void *userdata)
 {
@@ -82,6 +85,8 @@ int persist_sqlite__client_msg_update_cb(int event, void *event_data, void *user
 			&& sqlite3_bind_int(ms->client_msg_update_stmt, 2, ed->data.dup) == SQLITE_OK
 			&& sqlite3_bind_text(ms->client_msg_update_stmt, 3, ed->data.clientid, (int)strlen(ed->data.clientid), SQLITE_STATIC) == SQLITE_OK
 			&& sqlite3_bind_int64(ms->client_msg_update_stmt, 4, (int64_t)ed->data.store_id) == SQLITE_OK
+			&& sqlite3_bind_int(ms->client_msg_update_stmt, 5, ed->data.direction) == SQLITE_OK
+			&& sqlite3_bind_int(ms->client_msg_update_stmt, 6, ed->data.mid) == SQLITE_OK
 			){
 
 		ms->event_count++;
@@ -93,6 +98,20 @@ int persist_sqlite__client_msg_update_cb(int event, void *event_data, void *user
 		}
 	}
 	sqlite3_reset(ms->client_msg_update_stmt);
+
+	/* The broker sends a PUBREL to the client straight after this update, and
+	 * the client completes delivery when it receives it. If that was only
+	 * remembered in the open transaction, a crash before the next flush would
+	 * have us send the PUBLISH again and deliver the message twice, so it can't
+	 * wait for flush_period. This also commits the matching removal of the
+	 * incoming message, so a PUBREL retried by the publisher is recognised. */
+	if(rc == MOSQ_ERR_SUCCESS
+			&& ed->data.direction == mosq_bmd_out
+			&& ed->data.qos == 2
+			&& ed->data.state == MSG_STATE_WAIT_FOR_PUBCOMP){
+
+		rc = persist_sqlite__commit(ms);
+	}
 
 	return rc;
 }

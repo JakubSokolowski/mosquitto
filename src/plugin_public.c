@@ -637,10 +637,41 @@ static struct mosquitto__base_msg *find_store_msg(uint64_t store_id)
 }
 
 
+/* Outgoing messages for a client that isn't connected are added to the end of
+ * the queue as though they had never been sent. If a plugin is restoring a
+ * message that was already part way through being delivered then we need to
+ * continue from that point. In particular, once a PUBREC has been received for
+ * a QoS 2 message the client owns that message, and sending the PUBLISH again
+ * rather than the PUBREL would mean it is delivered twice. */
+static void restore_outgoing_delivery_state(struct mosquitto *context, const struct mosquitto_client_msg *client_msg, const struct mosquitto__base_msg *base_msg)
+{
+	struct mosquitto__client_msg *restored;
+
+	if(client_msg->qos == 0 || context->msgs_out.queued == NULL){
+		return;
+	}
+
+	restored = context->msgs_out.queued->prev;
+	if(restored->base_msg != base_msg || restored->data.mid != client_msg->mid){
+		/* The message was not queued */
+		return;
+	}
+
+	restored->data.dup = client_msg->dup;
+	if(client_msg->qos == 2
+			&& (client_msg->state == mosq_ms_wait_for_pubcomp
+			|| client_msg->state == mosq_ms_resend_pubrel)){
+
+		restored->data.state = mosq_ms_resend_pubrel;
+	}
+}
+
+
 BROKER_EXPORT int mosquitto_persist_client_msg_add(struct mosquitto_client_msg *client_msg)
 {
 	struct mosquitto *context;
 	struct mosquitto__base_msg *base_msg;
+	int rc;
 
 	if(client_msg == NULL || client_msg->clientid == NULL){
 		return MOSQ_ERR_INVAL;
@@ -659,9 +690,13 @@ BROKER_EXPORT int mosquitto_persist_client_msg_add(struct mosquitto_client_msg *
 		if(client_msg->qos > 0){
 			context->last_mid = client_msg->mid;
 		}
-		return db__message_insert_outgoing(context, client_msg->cmsg_id, client_msg->mid,
+		rc = db__message_insert_outgoing(context, client_msg->cmsg_id, client_msg->mid,
 				client_msg->qos, client_msg->retain,
 				base_msg, client_msg->subscription_identifier, false, false);
+		if(rc == MOSQ_ERR_SUCCESS){
+			restore_outgoing_delivery_state(context, client_msg, base_msg);
+		}
+		return rc;
 	}else if(client_msg->direction == mosq_md_in){
 		return db__message_insert_incoming(context, client_msg->cmsg_id, base_msg, false);
 	}else{

@@ -760,8 +760,10 @@ static inline int db__message_update_outgoing_state(struct mosquitto *context, s
 				return MOSQ_ERR_PROTOCOL;
 			}
 			client_msg->data.state = (uint8_t)state;
-			if(persist){
-				plugin_persist__handle_client_msg_update(context, client_msg);
+			if(persist && plugin_persist__handle_client_msg_update(context, client_msg)){
+				log__printf(NULL, MOSQ_LOG_ERR, "Error: Unable to persist state of outgoing message %d for client %s.",
+						mid, context->id);
+				return MOSQ_ERR_UNKNOWN;
 			}
 			return MOSQ_ERR_SUCCESS;
 		}
@@ -1440,11 +1442,16 @@ static int db__message_write_inflight_out_single(struct mosquitto *context, stru
 			break;
 
 		case mosq_ms_resend_pubrel:
-			rc = send__pubrel(context, mid, NULL);
+			/* This must be stored before sending the PUBREL. Once the client has
+			 * received the PUBREL it is free to forget the mid, so we must never
+			 * go back to sending the PUBLISH, even after a crash. */
+			client_msg->data.state = mosq_ms_wait_for_pubcomp;
+			rc = plugin_persist__handle_client_msg_update(context, client_msg);
 			if(!rc){
-				client_msg->data.state = mosq_ms_wait_for_pubcomp;
-				plugin_persist__handle_client_msg_update(context, client_msg);
-			}else{
+				rc = send__pubrel(context, mid, NULL);
+			}
+			if(rc){
+				client_msg->data.state = mosq_ms_resend_pubrel;
 				return rc;
 			}
 			break;
@@ -1500,12 +1507,13 @@ int db__message_write_inflight_out_latest(struct mosquitto *context)
 	}
 
 	/* Start at the end of the list and work backwards looking for the first
-	 * message in a non-publish state */
+	 * message that isn't waiting to be sent */
 	client_msg = context->msgs_out.inflight->prev;
 	while(client_msg != context->msgs_out.inflight &&
 			(client_msg->data.state == mosq_ms_publish_qos0
 			|| client_msg->data.state == mosq_ms_publish_qos1
-			|| client_msg->data.state == mosq_ms_publish_qos2)){
+			|| client_msg->data.state == mosq_ms_publish_qos2
+			|| client_msg->data.state == mosq_ms_resend_pubrel)){
 
 		client_msg = client_msg->prev;
 	}

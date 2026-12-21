@@ -209,10 +209,12 @@ void plugin_persist__handle_client_msg_delete(struct mosquitto *context, const s
 }
 
 
-void plugin_persist__handle_client_msg_update(struct mosquitto *context, const struct mosquitto__client_msg *cmsg)
+int plugin_persist__handle_client_msg_update(struct mosquitto *context, const struct mosquitto__client_msg *cmsg)
 {
 	UNUSED(context);
 	UNUSED(cmsg);
+
+	return MOSQ_ERR_SUCCESS;
 }
 
 

@@ -5,6 +5,16 @@
 - Fix bridge notifications not taking the receive-maximum quota into account.
 - Fix incorrect number of messages being sent to a bridge in the case that its
   receive-maximum was reduced when it reconnected.
+- Fix QoS 2 messages being delivered twice when the broker was restarted after
+  receiving a PUBREC but before receiving the PUBCOMP, when using a persistence
+  plugin. The delivery state and dup flag of outgoing messages is now restored.
+
+# Plugins
+- persist-sqlite now commits the QoS 2 delivery state of a message before the
+  PUBREL is sent, rather than waiting for flush_period, so that messages are not
+  delivered twice after a crash.
+- persist-sqlite no longer updates the state of unrelated client messages that
+  share the same base message.
 
 # libcommon
 - Fix out of bounds read on mosquitto_trimblanks empty string.

@@ -268,17 +268,20 @@ void plugin_persist__handle_client_msg_delete(struct mosquitto *context, const s
 }
 
 
-void plugin_persist__handle_client_msg_update(struct mosquitto *context, const struct mosquitto__client_msg *client_msg)
+/* Returns an error if any plugin was unable to store the update. This matters
+ * where the update must be stored before a packet is sent to the client. */
+int plugin_persist__handle_client_msg_update(struct mosquitto *context, const struct mosquitto__client_msg *client_msg)
 {
 	struct mosquitto_evt_persist_client_msg event_data;
 	struct mosquitto__callback *cb_base, *cb_next;
 	struct mosquitto__security_options *opts;
+	int rc = MOSQ_ERR_SUCCESS;
 
 	if(context->is_persisted == false
 			|| (client_msg->data.qos == 0 && db.config->queue_qos0_messages == false)
 			|| db.shutdown){
 
-		return;
+		return MOSQ_ERR_SUCCESS;
 	}
 
 	opts = &db.config->security_options;
@@ -287,8 +290,13 @@ void plugin_persist__handle_client_msg_update(struct mosquitto *context, const s
 	set_client_msg_event_data(&event_data, context, client_msg);
 
 	DL_FOREACH_SAFE(opts->plugin_callbacks.persist_client_msg_update, cb_base, cb_next){
-		cb_base->cb(MOSQ_EVT_PERSIST_CLIENT_MSG_UPDATE, &event_data, cb_base->userdata);
+		int rc2 = cb_base->cb(MOSQ_EVT_PERSIST_CLIENT_MSG_UPDATE, &event_data, cb_base->userdata);
+		if(rc2 != MOSQ_ERR_SUCCESS){
+			rc = rc2;
+		}
 	}
+
+	return rc;
 }
 
 
