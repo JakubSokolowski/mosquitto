@@ -268,7 +268,11 @@ static int persist__subs_save(FILE *db_fptr, struct mosquitto__subhier *node, co
 	}
 
 	HASH_ITER(hh, node->children, subhier, subhier_tmp){
-		persist__subs_save(db_fptr, subhier, thistopic, level+1);
+		rc = persist__subs_save(db_fptr, subhier, thistopic, level+1);
+		if(rc){
+			mosquitto_FREE(thistopic);
+			return rc;
+		}
 	}
 	mosquitto_FREE(thistopic);
 	return MOSQ_ERR_SUCCESS;
@@ -278,16 +282,23 @@ static int persist__subs_save(FILE *db_fptr, struct mosquitto__subhier *node, co
 static int persist__subs_save_all(FILE *db_fptr)
 {
 	struct mosquitto__subhier *subhier, *subhier_tmp;
+	int rc;
 
 	HASH_ITER(hh, db.normal_subs, subhier, subhier_tmp){
 		if(subhier->children){
-			persist__subs_save(db_fptr, subhier->children, "", 0);
+			rc = persist__subs_save(db_fptr, subhier->children, "", 0);
+			if(rc){
+				return rc;
+			}
 		}
 	}
 
 	HASH_ITER(hh, db.shared_subs, subhier, subhier_tmp){
 		if(subhier->children){
-			persist__subs_save(db_fptr, subhier->children, "", 0);
+			rc = persist__subs_save(db_fptr, subhier->children, "", 0);
+			if(rc){
+				return rc;
+			}
 		}
 	}
 
@@ -313,7 +324,10 @@ static int persist__retain_save(FILE *db_fptr, struct mosquitto__retainhier *nod
 	}
 
 	HASH_ITER(hh, node->children, retainhier, retainhier_tmp){
-		persist__retain_save(db_fptr, retainhier, level+1);
+		rc = persist__retain_save(db_fptr, retainhier, level+1);
+		if(rc){
+			return rc;
+		}
 	}
 	return MOSQ_ERR_SUCCESS;
 }
@@ -322,10 +336,14 @@ static int persist__retain_save(FILE *db_fptr, struct mosquitto__retainhier *nod
 static int persist__retain_save_all(FILE *db_fptr)
 {
 	struct mosquitto__retainhier *retainhier, *retainhier_tmp;
+	int rc;
 
 	HASH_ITER(hh, db.retains, retainhier, retainhier_tmp){
 		if(retainhier->children){
-			persist__retain_save(db_fptr, retainhier->children, 0);
+			rc = persist__retain_save(db_fptr, retainhier->children, 0);
+			if(rc){
+				return rc;
+			}
 		}
 	}
 
@@ -343,6 +361,8 @@ static void persist__log_write_error(const char *msg)
 
 int persist__backup(bool shutdown)
 {
+	int rc;
+
 	if(db.config == NULL){
 		return MOSQ_ERR_INVAL;
 	}
@@ -355,7 +375,11 @@ int persist__backup(bool shutdown)
 
 	log__printf(NULL, MOSQ_LOG_INFO, "Saving in-memory database to %s.", db.config->persistence_filepath);
 
-	return mosquitto_write_file(db.config->persistence_filepath, true, &persist__write_data, &shutdown, &persist__log_write_error);
+	rc = mosquitto_write_file(db.config->persistence_filepath, true, &persist__write_data, &shutdown, &persist__log_write_error);
+	if(rc == MOSQ_ERR_SUCCESS){
+		db.persistence_delete_pending = false;
+	}
+	return rc;
 }
 
 
@@ -395,9 +419,6 @@ static int persist__write_data(FILE *db_fptr, void *user_data)
 error:
 	err = strerror(errno);
 	log__printf(NULL, MOSQ_LOG_ERR, "Error during saving in-memory database %s: %s.", db.config->persistence_filepath, err);
-	if(db_fptr){
-		fclose(db_fptr);
-	}
 	return rc;
 }
 

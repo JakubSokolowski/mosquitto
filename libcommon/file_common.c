@@ -420,9 +420,11 @@ int mosquitto_write_file(const char *target_path, bool restrict_read, int (*writ
 		goto error;
 	}
 
-	if(fsync(fileno(fptr)) != 0 && errno != EINTR){
-		INVOKE_LOG_FN("unable to sync %s to disk, error %s", tmp_file_path, strerror(errno));
-		goto error;
+	while(fsync(fileno(fptr)) != 0){
+		if(errno != EINTR){
+			INVOKE_LOG_FN("unable to sync %s to disk, error %s", tmp_file_path, strerror(errno));
+			goto error;
+		}
 	}
 #endif
 
@@ -444,6 +446,43 @@ int mosquitto_write_file(const char *target_path, bool restrict_read, int (*writ
 		INVOKE_LOG_FN("unable to replace %s by tmp file  %s, error %s", target_path, tmp_file_path, strerror(errno));
 		goto error;
 	}
+
+#ifndef WIN32
+	{
+		char dir_path[PATH_MAX];
+		const char *slash = strrchr(target_path, '/');
+		int dir_fd;
+
+		if(slash == NULL){
+			snprintf(dir_path, sizeof(dir_path), ".");
+		}else if(slash == target_path){
+			snprintf(dir_path, sizeof(dir_path), "/");
+		}else{
+			size_t dir_len = (size_t)(slash - target_path);
+			if(dir_len >= sizeof(dir_path)){
+				dir_len = sizeof(dir_path) - 1;
+			}
+			memcpy(dir_path, target_path, dir_len);
+			dir_path[dir_len] = '\0';
+		}
+
+		dir_fd = open(dir_path, O_RDONLY | O_DIRECTORY);
+		if(dir_fd >= 0){
+			int sync_rc;
+			int sync_errno;
+			do{
+				sync_rc = fsync(dir_fd);
+			}while(sync_rc != 0 && errno == EINTR);
+			sync_errno = errno;
+			close(dir_fd);
+			if(sync_rc != 0 && sync_errno != EINVAL && sync_errno != EROFS){
+				errno = sync_errno;
+				INVOKE_LOG_FN("unable to sync directory %s to disk, error %s", dir_path, strerror(errno));
+				return MOSQ_ERR_ERRNO;
+			}
+		}
+	}
+#endif
 	return MOSQ_ERR_SUCCESS;
 
 error:

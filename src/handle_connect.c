@@ -91,10 +91,13 @@ int connect__on_authorised(struct mosquitto *context, void *auth_data_out, uint1
 	int rc;
 	int in_quota, out_quota;
 	uint16_t in_maximum, out_maximum;
+	bool found_persistent = false;
 
 	/* Find if this client already has an entry. This must be done *after* any security checks. */
 	HASH_FIND(hh_id, db.contexts_by_id, context->id, strlen(context->id), found_context);
 	if(found_context){
+		found_persistent = (found_context->session_expiry_interval != MQTT_SESSION_EXPIRY_IMMEDIATE)
+				|| (found_context->clean_start == false);
 		/* Found a matching client */
 		if(!net__is_connected(found_context)){
 			/* Client is reconnecting after a disconnect */
@@ -249,6 +252,24 @@ int connect__on_authorised(struct mosquitto *context, void *auth_data_out, uint1
 #ifdef WITH_PERSISTENCE
 	if(!context->clean_start){
 		db.persistence_changes++;
+	}else if(found_persistent || db.persistence_delete_pending){
+		db.persistence_delete_pending = true;
+		if(db.config->persistence){
+			if(persist__backup(false) == MOSQ_ERR_SUCCESS){
+				db.persistence_changes = 0;
+			}else{
+				db.persistence_changes++;
+				if(context->protocol == mosq_p_mqtt5){
+					send__connack(context, 0, MQTT_RC_SERVER_UNAVAILABLE, NULL);
+				}else{
+					send__connack(context, 0, CONNACK_REFUSED_SERVER_UNAVAILABLE, NULL);
+				}
+				rc = MOSQ_ERR_SERVER_UNAVAILABLE;
+				goto error;
+			}
+		}else{
+			db.persistence_changes++;
+		}
 	}
 #endif
 	context->max_qos = context->listener->max_qos;

@@ -294,6 +294,16 @@ void context__disconnect(struct mosquitto *context, int reason)
 				/* This will be done later, after the will is published for delay>0. */
 				context__add_to_disused(context);
 			}
+#ifdef WITH_PERSISTENCE
+			if(!context->clean_start && !db.shutdown){
+				db.persistence_delete_pending = true;
+				if(db.config->persistence && persist__backup(false) == MOSQ_ERR_SUCCESS){
+					db.persistence_changes = 0;
+				}else{
+					db.persistence_changes++;
+				}
+			}
+#endif
 		}else{
 			session_expiry__add(context);
 		}

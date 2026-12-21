@@ -216,6 +216,10 @@ void session_expiry__check(void)
 			context__send_will(context);
 			plugin_persist__handle_client_delete(context);
 			context__add_to_disused(context);
+#ifdef WITH_PERSISTENCE
+			db.persistence_delete_pending = true;
+			db.persistence_changes++;
+#endif
 		}else{
 			timeout = (item->context->session_expiry_time - db.now_real_s + 1) * 1000;
 			if(timeout <= 0){

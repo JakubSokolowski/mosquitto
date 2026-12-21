@@ -495,6 +495,7 @@ struct mosquitto_db {
 	int retained_count;
 #endif
 	int persistence_changes;
+	bool persistence_delete_pending;
 	struct mosquitto *ll_for_free;
 #ifdef WITH_EPOLL
 	int epollfd;
