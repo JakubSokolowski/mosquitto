@@ -120,6 +120,29 @@ int handle__pubrec(struct mosquitto *mosq)
 
 	if(reason_code < 0x80){
 		rc = db__message_update_outgoing(mosq, mid, mosq_ms_wait_for_pubcomp, 2, true);
+#ifdef WITH_PERSISTENCE
+		if(rc == MOSQ_ERR_SUCCESS && db.config && db.config->persistence
+				&& mosq->session_expiry_interval != MQTT_SESSION_EXPIRY_IMMEDIATE
+				&& (
+#ifdef WITH_BRIDGE
+					(!mosq->bridge && mosq->clean_start == false)
+					|| (mosq->bridge && mosq->bridge->clean_start_local == false)
+#else
+					mosq->clean_start == false
+#endif
+				)){
+			int brc = persist__backup(false);
+			if(brc == MOSQ_ERR_SUCCESS){
+				db.persistence_changes = 0;
+			}else{
+				/* Do not transmit PUBREL unless wait_for_pubcomp is durable on disk;
+				 * otherwise a crash after PUBREL could reload wait_for_pubrec and
+				 * resend PUBLISH after the peer already completed QoS 2 delivery. */
+				db__message_update_outgoing(mosq, mid, mosq_ms_wait_for_pubrec, 2, true);
+				return brc;
+			}
+		}
+#endif
 	}else{
 		return db__message_delete_outgoing(mosq, mid, mosq_ms_wait_for_pubrec, 2);
 	}

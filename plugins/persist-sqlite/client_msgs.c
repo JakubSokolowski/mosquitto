@@ -63,10 +63,15 @@ int persist_sqlite__client_msg_remove_cb(int event, void *event_data, void *user
 {
 	struct mosquitto_evt_persist_client_msg *ed = event_data;
 	struct mosquitto_sqlite *ms = userdata;
+	int rc;
 
 	UNUSED(event);
 	ms->event_count++;
-	return persist_sqlite__client_msg_remove(ms, ed->data.clientid, (int64_t)ed->data.store_id, ed->data.direction);
+	rc = persist_sqlite__client_msg_remove(ms, ed->data.clientid, (int64_t)ed->data.store_id, ed->data.direction);
+	if(rc == MOSQ_ERR_SUCCESS && ed->data.qos == 2 && ed->data.direction == PERSIST_SQLITE_DIR_IN){
+		rc = persist_sqlite__flush_tx(ms);
+	}
+	return rc;
 }
 
 
@@ -93,6 +98,13 @@ int persist_sqlite__client_msg_update_cb(int event, void *event_data, void *user
 		}
 	}
 	sqlite3_reset(ms->client_msg_update_stmt);
+
+	if(rc == MOSQ_ERR_SUCCESS
+			&& ed->data.qos == 2
+			&& ed->data.direction == PERSIST_SQLITE_DIR_OUT
+			&& ed->data.state == PERSIST_SQLITE_STATE_WAIT_FOR_PUBCOMP){
+		rc = persist_sqlite__flush_tx(ms);
+	}
 
 	return rc;
 }

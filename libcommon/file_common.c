@@ -444,6 +444,38 @@ int mosquitto_write_file(const char *target_path, bool restrict_read, int (*writ
 		INVOKE_LOG_FN("unable to replace %s by tmp file  %s, error %s", target_path, tmp_file_path, strerror(errno));
 		goto error;
 	}
+#ifndef WIN32
+	{
+		char dir_path[PATH_MAX];
+		const char *last_slash = strrchr(target_path, '/');
+		int dir_fd;
+
+		if(last_slash == NULL){
+			strcpy(dir_path, ".");
+		}else if(last_slash == target_path){
+			strcpy(dir_path, "/");
+		}else{
+			size_t dir_len = (size_t)(last_slash - target_path);
+			if(dir_len >= sizeof(dir_path)){
+				dir_len = sizeof(dir_path) - 1;
+			}
+			memcpy(dir_path, target_path, dir_len);
+			dir_path[dir_len] = '\0';
+		}
+
+		dir_fd = open(dir_path, O_RDONLY);
+		if(dir_fd < 0){
+			INVOKE_LOG_FN("unable to open directory %s for fsync, error %s", dir_path, strerror(errno));
+			goto error;
+		}
+		if(fsync(dir_fd) != 0 && errno != EINTR && errno != EINVAL){
+			INVOKE_LOG_FN("unable to fsync directory %s, error %s", dir_path, strerror(errno));
+			close(dir_fd);
+			goto error;
+		}
+		close(dir_fd);
+	}
+#endif
 	return MOSQ_ERR_SUCCESS;
 
 error:

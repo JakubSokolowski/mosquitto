@@ -385,7 +385,10 @@ static void db__fill_inflight_out_from_queue(struct mosquitto *context)
 				client_msg->data.state = mosq_ms_publish_qos1;
 				break;
 			case 2:
-				if(client_msg->data.state != mosq_ms_resend_pubrel){
+				if(client_msg->data.state == mosq_ms_wait_for_pubcomp
+						|| client_msg->data.state == mosq_ms_resend_pubrel){
+					client_msg->data.state = mosq_ms_resend_pubrel;
+				}else{
 					client_msg->data.state = mosq_ms_publish_qos2;
 				}
 				break;
@@ -1117,6 +1120,10 @@ int db__message_reconnect_reset_outgoing_no_fill(struct mosquitto *context, uint
 	context->msgs_out.inflight = NULL;
 
 	DL_FOREACH_SAFE(context->msgs_out.queued, client_msg, tmp){
+		if(client_msg->data.state == mosq_ms_wait_for_pubcomp){
+			client_msg->data.state = mosq_ms_resend_pubrel;
+			plugin_persist__handle_client_msg_update(context, client_msg);
+		}
 		db__msg_add_to_queued_stats(&context->msgs_out, client_msg);
 	}
 

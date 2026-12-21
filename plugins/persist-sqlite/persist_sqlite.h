@@ -27,6 +27,11 @@ Contributors:
 #  define UNUSED(A) (void)(A)
 #endif
 
+/* Matches enum mosquitto_msg_direction and enum mosquitto_msg_state in lib/mosquitto_internal.h */
+#define PERSIST_SQLITE_DIR_IN 0
+#define PERSIST_SQLITE_DIR_OUT 1
+#define PERSIST_SQLITE_STATE_WAIT_FOR_PUBCOMP 9
+
 struct mosquitto_sqlite {
 	char *db_file;
 	sqlite3 *db;
@@ -80,4 +85,5 @@ int persist_sqlite__subscription_remove_cb(int event, void *event_data, void *us
 int persist_sqlite__will_add_cb(int event, void *event_data, void *userdata);
 int persist_sqlite__will_remove_cb(int event, void *event_data, void *userdata);
 int persist_sqlite__tick_cb(int event, void *event_data, void *userdata);
+int persist_sqlite__flush_tx(struct mosquitto_sqlite *ms);
 #endif

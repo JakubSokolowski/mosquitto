@@ -122,6 +122,25 @@ int handle__pubrel(struct mosquitto *mosq)
 	}else if(rc != MOSQ_ERR_SUCCESS){
 		return rc;
 	}
+#ifdef WITH_PERSISTENCE
+	else if(db.config && db.config->persistence
+			&& mosq->session_expiry_interval != MQTT_SESSION_EXPIRY_IMMEDIATE
+			&& (
+#ifdef WITH_BRIDGE
+				(!mosq->bridge && mosq->clean_start == false)
+				|| (mosq->bridge && mosq->bridge->clean_start_local == false)
+#else
+				mosq->clean_start == false
+#endif
+			)){
+		int brc = persist__backup(false);
+		if(brc == MOSQ_ERR_SUCCESS){
+			db.persistence_changes = 0;
+		}else{
+			return brc;
+		}
+	}
+#endif
 
 	rc = send__pubcomp(mosq, mid, NULL);
 	if(rc){
