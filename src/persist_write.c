@@ -36,6 +36,69 @@ Contributors:
 #include "util_mosq.h"
 
 
+static bool persist__client_is_persisted(const struct mosquitto *context)
+{
+	if(!context || context->id == NULL || context->id[0] == '\0'){
+		return false;
+	}
+	if(context->session_expiry_interval == MQTT_SESSION_EXPIRY_IMMEDIATE){
+		return false;
+	}
+#ifdef WITH_BRIDGE
+	return (!context->bridge && context->clean_start == false)
+		|| (context->bridge && context->bridge->clean_start_local == false);
+#else
+	return context->clean_start == false;
+#endif
+}
+
+
+static bool persist__client_msg_is_skipped(const struct mosquitto__client_msg *cmsg)
+{
+	return cmsg->base_msg
+			&& cmsg->base_msg->data.topic
+			&& !strncmp(cmsg->base_msg->data.topic, "$SYS", 4)
+			&& cmsg->base_msg->ref_count <= 1
+			&& cmsg->base_msg->dest_id_count == 0;
+}
+
+
+static void persist__mark_queue_persisted(struct mosquitto__client_msg *queue, bool persisted_client)
+{
+	struct mosquitto__client_msg *cmsg = queue;
+
+	while(cmsg){
+		if(!persisted_client || persist__client_msg_is_skipped(cmsg)){
+			cmsg->persisted_pre_pubrel = false;
+			cmsg->persisted_incoming = false;
+		}else if(cmsg->data.direction == mosq_md_out){
+			cmsg->persisted_pre_pubrel = (cmsg->data.qos == 2
+					&& cmsg->data.state != mosq_ms_wait_for_pubcomp
+					&& cmsg->data.state != mosq_ms_resend_pubrel);
+			cmsg->persisted_incoming = false;
+		}else{
+			cmsg->persisted_pre_pubrel = false;
+			cmsg->persisted_incoming = (cmsg->data.qos == 2);
+		}
+		cmsg = cmsg->next;
+	}
+}
+
+
+static void persist__mark_all_persisted(void)
+{
+	struct mosquitto *context, *ctxt_tmp;
+
+	HASH_ITER(hh_id, db.contexts_by_id, context, ctxt_tmp){
+		bool persisted = persist__client_is_persisted(context);
+		persist__mark_queue_persisted(context->msgs_in.inflight, persisted);
+		persist__mark_queue_persisted(context->msgs_in.queued, persisted);
+		persist__mark_queue_persisted(context->msgs_out.inflight, persisted);
+		persist__mark_queue_persisted(context->msgs_out.queued, persisted);
+	}
+}
+
+
 static int persist__client_messages_save(FILE *db_fptr, struct mosquitto *context, struct mosquitto__client_msg *queue)
 {
 	struct P_client_msg chunk;
@@ -47,9 +110,7 @@ static int persist__client_messages_save(FILE *db_fptr, struct mosquitto *contex
 
 	cmsg = queue;
 	while(cmsg){
-		if(!strncmp(cmsg->base_msg->data.topic, "$SYS", 4)
-				&& cmsg->base_msg->ref_count <= 1
-				&& cmsg->base_msg->dest_id_count == 0){
+		if(persist__client_msg_is_skipped(cmsg)){
 
 			/* This $SYS message won't have been persisted, so we can't persist
 			 * this client message. */
@@ -163,15 +224,7 @@ static int persist__client_save(FILE *db_fptr)
 	HASH_ITER(hh_id, db.contexts_by_id, context, ctxt_tmp){
 		memset(&chunk, 0, sizeof(struct P_client));
 
-		if(context &&
-				context->session_expiry_interval != MQTT_SESSION_EXPIRY_IMMEDIATE &&
-#ifdef WITH_BRIDGE
-				((!context->bridge && context->clean_start == false)
-				|| (context->bridge && context->bridge->clean_start_local == false))
-#else
-				context->clean_start == false
-#endif
-				){
+		if(persist__client_is_persisted(context)){
 			chunk.F.session_expiry_time = context->session_expiry_time;
 			if(context->session_expiry_interval != MQTT_SESSION_EXPIRY_NEVER
 					&& context->session_expiry_time == 0){
@@ -343,6 +396,8 @@ static void persist__log_write_error(const char *msg)
 
 int persist__backup(bool shutdown)
 {
+	int rc;
+
 	if(db.config == NULL){
 		return MOSQ_ERR_INVAL;
 	}
@@ -355,7 +410,11 @@ int persist__backup(bool shutdown)
 
 	log__printf(NULL, MOSQ_LOG_INFO, "Saving in-memory database to %s.", db.config->persistence_filepath);
 
-	return mosquitto_write_file(db.config->persistence_filepath, true, &persist__write_data, &shutdown, &persist__log_write_error);
+	rc = mosquitto_write_file(db.config->persistence_filepath, true, &persist__write_data, &shutdown, &persist__log_write_error);
+	if(rc == MOSQ_ERR_SUCCESS){
+		persist__mark_all_persisted();
+	}
+	return rc;
 }
 
 

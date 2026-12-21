@@ -156,8 +156,12 @@ static int persist__client_msg_restore(struct P_client_msg *chunk)
 
 	if(cmsg->data.direction == mosq_md_out){
 		msg_data = &context->msgs_out;
+		cmsg->persisted_pre_pubrel = (cmsg->data.qos == 2
+				&& cmsg->data.state != mosq_ms_wait_for_pubcomp
+				&& cmsg->data.state != mosq_ms_resend_pubrel);
 	}else{
 		msg_data = &context->msgs_in;
+		cmsg->persisted_incoming = (cmsg->data.qos == 2);
 	}
 
 	if(chunk->F.state == mosq_ms_queued || (chunk->F.qos > 0 && msg_data->inflight_quota == 0)){

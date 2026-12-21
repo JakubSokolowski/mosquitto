@@ -512,7 +512,7 @@ int db__message_insert_incoming(struct mosquitto *context, uint64_t cmsg_id, str
 	}
 #endif
 
-	client_msg = mosquitto_malloc(sizeof(struct mosquitto__client_msg));
+	client_msg = mosquitto_calloc(1, sizeof(struct mosquitto__client_msg));
 	if(!client_msg){
 		return MOSQ_ERR_NOMEM;
 	}
@@ -661,7 +661,7 @@ int db__message_insert_outgoing(struct mosquitto *context, uint64_t cmsg_id, uin
 	}
 #endif
 
-	client_msg = mosquitto_malloc(sizeof(struct mosquitto__client_msg));
+	client_msg = mosquitto_calloc(1, sizeof(struct mosquitto__client_msg));
 	if(!client_msg){
 		return MOSQ_ERR_NOMEM;
 	}
@@ -759,9 +759,22 @@ static inline int db__message_update_outgoing_state(struct mosquitto *context, s
 						context->id, client_msg->data.qos, qos);
 				return MOSQ_ERR_PROTOCOL;
 			}
+			uint8_t prev_state = client_msg->data.state;
 			client_msg->data.state = (uint8_t)state;
 			if(persist){
 				plugin_persist__handle_client_msg_update(context, client_msg);
+#ifdef WITH_PERSISTENCE
+				if(db.config && db.config->persistence
+						&& state == mosq_ms_wait_for_pubcomp
+						&& client_msg->persisted_pre_pubrel){
+					int persist_rc = persist__backup(false);
+					if(persist_rc != MOSQ_ERR_SUCCESS){
+						client_msg->data.state = prev_state;
+						return persist_rc;
+					}
+					db.persistence_changes = 0;
+				}
+#endif
 			}
 			return MOSQ_ERR_SUCCESS;
 		}
@@ -1259,14 +1272,42 @@ int db__message_release_incoming(struct mosquitto *context, uint16_t mid)
 				db__message_remove_inflight(context, &context->msgs_in, client_msg);
 				deleted = true;
 			}else{
-				rc = sub__messages_queue(source_id, 2, &client_msg->base_msg);
-				if(rc == MOSQ_ERR_SUCCESS || rc == MOSQ_ERR_NO_SUBSCRIBERS){
-					db__message_remove_inflight(context, &context->msgs_in, client_msg);
-					deleted = true;
-				}else{
-					return 1;
+#ifdef WITH_PERSISTENCE
+				if(db.config && db.config->persistence && client_msg->persisted_incoming){
+					DL_DELETE(context->msgs_in.inflight, client_msg);
+					rc = persist__backup(false);
+					if(rc != MOSQ_ERR_SUCCESS){
+						DL_APPEND(context->msgs_in.inflight, client_msg);
+						return rc;
+					}
+					db.persistence_changes = 0;
+					client_msg->persisted_incoming = false;
+					rc = sub__messages_queue(source_id, 2, &client_msg->base_msg);
+					if(rc == MOSQ_ERR_SUCCESS || rc == MOSQ_ERR_NO_SUBSCRIBERS){
+						plugin_persist__handle_client_msg_delete(context, client_msg);
+						if(client_msg->base_msg){
+							db__msg_remove_from_inflight_stats(&context->msgs_in, client_msg);
+							db__msg_store_ref_dec(&client_msg->base_msg);
+						}
+						mosquitto_FREE(client_msg);
+						deleted = true;
+					}else{
+						DL_APPEND(context->msgs_in.inflight, client_msg);
+						return 1;
+					}
+				}else
+#endif
+				{
+					rc = sub__messages_queue(source_id, 2, &client_msg->base_msg);
+					if(rc == MOSQ_ERR_SUCCESS || rc == MOSQ_ERR_NO_SUBSCRIBERS){
+						db__message_remove_inflight(context, &context->msgs_in, client_msg);
+						deleted = true;
+					}else{
+						return 1;
+					}
 				}
 			}
+			break;
 		}
 	}
 

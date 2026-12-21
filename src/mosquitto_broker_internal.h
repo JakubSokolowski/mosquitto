@@ -439,6 +439,10 @@ struct mosquitto__client_msg {
 	struct mosquitto__client_msg *prev;
 	struct mosquitto__client_msg *next;
 	struct mosquitto__base_msg *base_msg;
+#ifdef WITH_PERSISTENCE
+	bool persisted_pre_pubrel;
+	bool persisted_incoming;
+#endif
 };
 
 
