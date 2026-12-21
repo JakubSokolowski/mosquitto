@@ -206,6 +206,12 @@ static struct mosquitto *bridge__new(struct mosquitto__bridge *bridge)
 	new_context->bridge = bridge;
 	new_context->is_bridge = true;
 
+	if(new_context->username != bridge->remote_username){
+		mosquitto_FREE(new_context->username);
+	}
+	if(new_context->password != bridge->remote_password){
+		mosquitto_FREE(new_context->password);
+	}
 	new_context->username = bridge->remote_username;
 	new_context->password = bridge->remote_password;
 
