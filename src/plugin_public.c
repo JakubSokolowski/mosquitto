@@ -656,14 +656,49 @@ BROKER_EXPORT int mosquitto_persist_client_msg_add(struct mosquitto_client_msg *
 	}
 
 	if(client_msg->direction == mosq_md_out){
+		int rc;
 		if(client_msg->qos > 0){
 			context->last_mid = client_msg->mid;
 		}
-		return db__message_insert_outgoing(context, client_msg->cmsg_id, client_msg->mid,
+		rc = db__message_insert_outgoing(context, client_msg->cmsg_id, client_msg->mid,
 				client_msg->qos, client_msg->retain,
 				base_msg, client_msg->subscription_identifier, false, false);
+		if(rc == MOSQ_ERR_SUCCESS){
+			struct mosquitto__client_msg *restored = NULL;
+			if(context->msgs_out.queued
+					&& context->msgs_out.queued->prev->data.mid == client_msg->mid
+					&& context->msgs_out.queued->prev->base_msg == base_msg){
+				restored = context->msgs_out.queued->prev;
+			}else if(context->msgs_out.inflight
+					&& context->msgs_out.inflight->prev->data.mid == client_msg->mid
+					&& context->msgs_out.inflight->prev->base_msg == base_msg){
+				restored = context->msgs_out.inflight->prev;
+			}
+			if(restored){
+				if(client_msg->state != mosq_ms_invalid){
+					restored->data.state = client_msg->state;
+				}
+				restored->data.dup = client_msg->dup;
+			}
+		}
+		return rc;
 	}else if(client_msg->direction == mosq_md_in){
-		return db__message_insert_incoming(context, client_msg->cmsg_id, base_msg, false);
+		int rc = db__message_insert_incoming(context, client_msg->cmsg_id, base_msg, false);
+		if(rc == MOSQ_ERR_SUCCESS){
+			struct mosquitto__client_msg *restored = NULL;
+			if(context->msgs_in.inflight && context->msgs_in.inflight->prev->base_msg == base_msg){
+				restored = context->msgs_in.inflight->prev;
+			}else if(context->msgs_in.queued && context->msgs_in.queued->prev->base_msg == base_msg){
+				restored = context->msgs_in.queued->prev;
+			}
+			if(restored){
+				if(client_msg->mid){
+					restored->data.mid = client_msg->mid;
+				}
+				restored->data.dup = client_msg->dup;
+			}
+		}
+		return rc;
 	}else{
 		return MOSQ_ERR_INVAL;
 	}

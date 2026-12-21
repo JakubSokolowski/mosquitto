@@ -1512,7 +1512,8 @@ int db__message_write_inflight_out_latest(struct mosquitto *context)
 	while(client_msg != context->msgs_out.inflight &&
 			(client_msg->data.state == mosq_ms_publish_qos0
 			|| client_msg->data.state == mosq_ms_publish_qos1
-			|| client_msg->data.state == mosq_ms_publish_qos2)){
+			|| client_msg->data.state == mosq_ms_publish_qos2
+			|| client_msg->data.state == mosq_ms_resend_pubrel)){
 
 		client_msg = client_msg->prev;
 	}
