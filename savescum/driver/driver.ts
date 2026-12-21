@@ -732,6 +732,7 @@ async function main(): Promise<void> {
         } else {
           // First delivery is the local delivery on broker1 itself; second would be a bridge echo!
           seenQos2.set(key, { firstTopic: topic, firstAt: Date.now() });
+          savescum.always("bridge_no_loop", true);
         }
       }
       return;
@@ -869,6 +870,7 @@ async function main(): Promise<void> {
           );
         } else {
           seenQos2.set(key, { firstTopic: topic, firstAt: Date.now() });
+          savescum.always("bridge_no_loop", true);
         }
       }
       return;
