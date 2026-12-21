@@ -33,9 +33,12 @@ int persist_sqlite__tick_cb(int event, void *event_data, void *userdata)
 
 	UNUSED(event);
 
-	if(ms->event_count > 0){
-		ms->event_count = 0;
-		sqlite3_exec(ms->db, "END;", NULL, NULL, NULL);
+	if(ms->event_count > 0 && sqlite3_get_autocommit(ms->db) == 0){
+		if(sqlite3_exec(ms->db, "END;", NULL, NULL, NULL) == SQLITE_OK){
+			ms->event_count = 0;
+			sqlite3_exec(ms->db, "BEGIN;", NULL, NULL, NULL);
+		}
+	}else if(sqlite3_get_autocommit(ms->db) != 0){
 		sqlite3_exec(ms->db, "BEGIN;", NULL, NULL, NULL);
 	}
 

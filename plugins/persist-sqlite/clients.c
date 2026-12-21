@@ -110,6 +110,15 @@ int persist_sqlite__client_remove_cb(int event, void *event_data, void *userdata
 		}
 	}
 
+	if(rc == MOSQ_ERR_SUCCESS && sqlite3_get_autocommit(ms->db) == 0){
+		if(sqlite3_exec(ms->db, "END;", NULL, NULL, NULL) == SQLITE_OK){
+			ms->event_count = 0;
+			sqlite3_exec(ms->db, "BEGIN;", NULL, NULL, NULL);
+		}else{
+			rc = MOSQ_ERR_UNKNOWN;
+		}
+	}
+
 	return rc;
 }
 
