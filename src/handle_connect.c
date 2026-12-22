@@ -91,6 +91,9 @@ int connect__on_authorised(struct mosquitto *context, void *auth_data_out, uint1
 	int rc;
 	int in_quota, out_quota;
 	uint16_t in_maximum, out_maximum;
+#ifdef WITH_PERSISTENCE
+	bool ended_file_persisted_session = false;
+#endif
 
 	/* Find if this client already has an entry. This must be done *after* any security checks. */
 	HASH_FIND(hh_id, db.contexts_by_id, context->id, strlen(context->id), found_context);
@@ -108,9 +111,23 @@ int connect__on_authorised(struct mosquitto *context, void *auth_data_out, uint1
 			sub__clean_session(found_context);
 			found_context->session_expiry_interval = MQTT_SESSION_EXPIRY_IMMEDIATE;
 			plugin_persist__handle_client_delete(found_context);
+#ifdef WITH_PERSISTENCE
+			if(found_context->is_persisted_file){
+				ended_file_persisted_session = true;
+				db.persistence_changes++;
+				db.persistence_session_delete_pending = true;
+			}
+			found_context->is_persisted_file = false;
+#endif
 		}
 		context->is_persisted = found_context->is_persisted;
 		found_context->is_persisted = false; /* stops persistence for context being removed */
+#ifdef WITH_PERSISTENCE
+		if(context->clean_start == false){
+			context->is_persisted_file = found_context->is_persisted_file;
+		}
+		found_context->is_persisted_file = false;
+#endif
 
 		if(context->clean_start == false && found_context->session_expiry_interval != MQTT_SESSION_EXPIRY_IMMEDIATE){
 			if(context->protocol == mosq_p_mqtt311 || context->protocol == mosq_p_mqtt5){
@@ -300,6 +317,26 @@ int connect__on_authorised(struct mosquitto *context, void *auth_data_out, uint1
 		}
 	}
 	SAFE_FREE(auth_data_out);
+
+#ifdef WITH_PERSISTENCE
+	if(db.config && db.config->persistence && !db.shutdown
+			&& (ended_file_persisted_session || (context->clean_start && db.persistence_session_delete_pending))){
+		if(persist__backup(false) == MOSQ_ERR_SUCCESS){
+			db.persistence_changes = 0;
+		}else{
+			if(context->protocol == mosq_p_mqtt5){
+				send__connack(context, 0, MQTT_RC_SERVER_UNAVAILABLE, NULL);
+			}else{
+				send__connack(context, 0, CONNACK_REFUSED_SERVER_UNAVAILABLE, NULL);
+			}
+			context->clean_start = true;
+			context->session_expiry_interval = MQTT_SESSION_EXPIRY_IMMEDIATE;
+			context->will_delay_interval = 0;
+			rc = MOSQ_ERR_ERRNO;
+			goto error;
+		}
+	}
+#endif
 
 	mosquitto__set_state(context, mosq_cs_active);
 	rc = send__connack(context, connect_ack, CONNACK_ACCEPTED, connack_props);

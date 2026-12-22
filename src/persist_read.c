@@ -69,8 +69,11 @@ static struct mosquitto *persist__find_or_add_context(const char *clientid, uint
 		}
 
 		context->clean_start = false;
+		context->is_persisted_file = true;
 
 		context__add_to_by_id(context);
+	}else{
+		context->is_persisted_file = true;
 	}
 	if(last_mid){
 		context->last_mid = last_mid;

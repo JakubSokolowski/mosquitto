@@ -386,6 +386,9 @@ struct mosquitto {
 	bool is_dropping;
 	bool is_bridge;
 	bool is_persisted;
+#ifdef WITH_PERSISTENCE
+	bool is_persisted_file;
+#endif
 	struct mosquitto__bridge *bridge;
 	struct mosquitto_msg_data msgs_in;
 	struct mosquitto_msg_data msgs_out;

@@ -202,6 +202,7 @@ static int persist__client_save(FILE *db_fptr)
 			if(rc){
 				return rc;
 			}
+			context->is_persisted_file = true;
 
 			if(persist__client_messages_save(db_fptr, context, context->msgs_in.inflight)){
 				return 1;
@@ -343,6 +344,8 @@ static void persist__log_write_error(const char *msg)
 
 int persist__backup(bool shutdown)
 {
+	int rc;
+
 	if(db.config == NULL){
 		return MOSQ_ERR_INVAL;
 	}
@@ -355,7 +358,11 @@ int persist__backup(bool shutdown)
 
 	log__printf(NULL, MOSQ_LOG_INFO, "Saving in-memory database to %s.", db.config->persistence_filepath);
 
-	return mosquitto_write_file(db.config->persistence_filepath, true, &persist__write_data, &shutdown, &persist__log_write_error);
+	rc = mosquitto_write_file(db.config->persistence_filepath, true, &persist__write_data, &shutdown, &persist__log_write_error);
+	if(rc == MOSQ_ERR_SUCCESS){
+		db.persistence_session_delete_pending = false;
+	}
+	return rc;
 }
 
 
@@ -395,9 +402,6 @@ static int persist__write_data(FILE *db_fptr, void *user_data)
 error:
 	err = strerror(errno);
 	log__printf(NULL, MOSQ_LOG_ERR, "Error during saving in-memory database %s: %s.", db.config->persistence_filepath, err);
-	if(db_fptr){
-		fclose(db_fptr);
-	}
 	return rc;
 }
 

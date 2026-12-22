@@ -281,6 +281,27 @@ void context__disconnect(struct mosquitto *context, int reason)
 		plugin__handle_client_offline(context, reason);
 	}
 
+#ifdef WITH_PERSISTENCE
+#ifdef WITH_BRIDGE
+	if(context->bridge == NULL)
+#endif
+	{
+		if(context->session_expiry_interval == MQTT_SESSION_EXPIRY_IMMEDIATE
+				&& context->is_persisted_file
+				&& context->state != mosq_cs_duplicate
+				&& !db.shutdown){
+			context->is_persisted_file = false;
+			db.persistence_changes++;
+			db.persistence_session_delete_pending = true;
+			if(db.config && db.config->persistence){
+				if(persist__backup(false) == MOSQ_ERR_SUCCESS){
+					db.persistence_changes = 0;
+				}
+			}
+		}
+	}
+#endif
+
 	net__socket_close(context);
 #ifdef WITH_BRIDGE
 	if(context->bridge == NULL)

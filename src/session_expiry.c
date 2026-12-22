@@ -197,6 +197,10 @@ void session_expiry__check(void)
 
 	last_check = db.now_real_s;
 
+#ifdef WITH_PERSISTENCE
+	bool expired_file_persisted = false;
+#endif
+
 	DL_FOREACH_SAFE(expiry_list, item, tmp){
 		if(item->context->session_expiry_time < db.now_real_s){
 
@@ -215,6 +219,12 @@ void session_expiry__check(void)
 			will_delay__remove(context);
 			context__send_will(context);
 			plugin_persist__handle_client_delete(context);
+#ifdef WITH_PERSISTENCE
+			if(context->is_persisted_file){
+				context->is_persisted_file = false;
+				expired_file_persisted = true;
+			}
+#endif
 			context__add_to_disused(context);
 		}else{
 			timeout = (item->context->session_expiry_time - db.now_real_s + 1) * 1000;
@@ -222,7 +232,18 @@ void session_expiry__check(void)
 				timeout = 100;
 			}
 			loop__update_next_event(timeout);
-			return;
+			break;
 		}
 	}
+#ifdef WITH_PERSISTENCE
+	if(expired_file_persisted && !db.shutdown){
+		db.persistence_changes++;
+		db.persistence_session_delete_pending = true;
+		if(db.config && db.config->persistence){
+			if(persist__backup(false) == MOSQ_ERR_SUCCESS){
+				db.persistence_changes = 0;
+			}
+		}
+	}
+#endif
 }

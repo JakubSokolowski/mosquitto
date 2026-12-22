@@ -223,16 +223,24 @@ int mosquitto_main_loop(struct mosquitto__listener_sock *listensock, int listens
 		}
 
 #ifdef WITH_PERSISTENCE
-		if(db.config->persistence && db.config->autosave_interval){
-			if(db.config->autosave_on_changes){
-				if(db.persistence_changes >= db.config->autosave_interval){
-					persist__backup(false);
+		if(db.config->persistence){
+			if(db.persistence_session_delete_pending){
+				if(persist__backup(false) == MOSQ_ERR_SUCCESS){
 					db.persistence_changes = 0;
 				}
-			}else{
-				if(last_backup + db.config->autosave_interval < db.now_s){
-					persist__backup(false);
-					last_backup = db.now_s;
+			}else if(db.config->autosave_interval){
+				if(db.config->autosave_on_changes){
+					if(db.persistence_changes >= db.config->autosave_interval){
+						if(persist__backup(false) == MOSQ_ERR_SUCCESS){
+							db.persistence_changes = 0;
+						}
+					}
+				}else{
+					if(last_backup + db.config->autosave_interval < db.now_s){
+						if(persist__backup(false) == MOSQ_ERR_SUCCESS){
+							last_backup = db.now_s;
+						}
+					}
 				}
 			}
 		}

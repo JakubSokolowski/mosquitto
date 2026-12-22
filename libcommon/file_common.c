@@ -420,9 +420,15 @@ int mosquitto_write_file(const char *target_path, bool restrict_read, int (*writ
 		goto error;
 	}
 
-	if(fsync(fileno(fptr)) != 0 && errno != EINTR){
-		INVOKE_LOG_FN("unable to sync %s to disk, error %s", tmp_file_path, strerror(errno));
-		goto error;
+	{
+		int sync_rc;
+		do{
+			sync_rc = fsync(fileno(fptr));
+		}while(sync_rc != 0 && errno == EINTR);
+		if(sync_rc != 0){
+			INVOKE_LOG_FN("unable to sync %s to disk, error %s", tmp_file_path, strerror(errno));
+			goto error;
+		}
 	}
 #endif
 
@@ -444,6 +450,52 @@ int mosquitto_write_file(const char *target_path, bool restrict_read, int (*writ
 		INVOKE_LOG_FN("unable to replace %s by tmp file  %s, error %s", target_path, tmp_file_path, strerror(errno));
 		goto error;
 	}
+
+#ifndef WIN32
+	/* Ensure the directory entry update from rename() is durable across power loss. */
+	{
+		char dir_path[PATH_MAX];
+		const char *slash = strrchr(target_path, '/');
+		int dir_fd;
+
+		if(!slash){
+			strcpy(dir_path, ".");
+		}else if(slash == target_path){
+			strcpy(dir_path, "/");
+		}else{
+			size_t dir_len = (size_t)(slash - target_path);
+			if(dir_len >= sizeof(dir_path)){
+				dir_len = sizeof(dir_path) - 1;
+			}
+			memcpy(dir_path, target_path, dir_len);
+			dir_path[dir_len] = '\0';
+		}
+
+		dir_fd = open(dir_path, O_RDONLY
+#ifdef O_DIRECTORY
+				| O_DIRECTORY
+#endif
+				);
+		if(dir_fd < 0){
+			INVOKE_LOG_FN("unable to open directory %s for sync, error %s", dir_path, strerror(errno));
+			goto error;
+		}
+		int dir_sync_rc;
+		do{
+			dir_sync_rc = fsync(dir_fd);
+		}while(dir_sync_rc != 0 && errno == EINTR);
+		if(dir_sync_rc != 0 && errno != EINVAL && errno != EROFS
+#ifdef EOPNOTSUPP
+				&& errno != EOPNOTSUPP
+#endif
+				){
+			INVOKE_LOG_FN("unable to sync directory %s to disk, error %s", dir_path, strerror(errno));
+			close(dir_fd);
+			goto error;
+		}
+		close(dir_fd);
+	}
+#endif
 	return MOSQ_ERR_SUCCESS;
 
 error:
