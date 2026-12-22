@@ -57,6 +57,7 @@ struct mosquitto_sqlite {
 
 int persist_sqlite__init(struct mosquitto_sqlite *ms);
 void persist_sqlite__cleanup(struct mosquitto_sqlite *ms);
+int persist_sqlite__flush(struct mosquitto_sqlite *ms);
 
 int persist_sqlite__restore_cb(int event, void *event_data, void *userdata);
 

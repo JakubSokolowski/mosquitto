@@ -1067,13 +1067,16 @@ async function main(): Promise<void> {
       probe.phase = 3;
       savescum.reachable(`resurrect_sentinel_published_${probe.broker}`);
     } else if (probe.phase === 3) {
-      // Reconnect with cleanStart=false WITHOUT subscribing.
+      // Reconnect with cleanStart=false WITHOUT subscribing and sessionExpiryInterval=0.
       // Because the session was ended in phase 1, sessionPresent MUST be false
       // and the sentinel message published in phase 2 MUST NOT be delivered!
+      // Using sessionExpiryInterval=0 ensures a transient disconnect/reset during
+      // this probe cannot create a brand-new persistent session that causes a
+      // subsequent retry of phase 3 to falsely observe sessionPresent=true.
       const { client, connack } = await connectClient(probe.url, {
         clientId: probe.clientId,
         clean: false,
-        properties: { sessionExpiryInterval: 60 },
+        properties: { sessionExpiryInterval: 0 },
         ...probe.auth,
       });
       let resurrectedMsg = false;

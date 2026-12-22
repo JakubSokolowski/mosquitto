@@ -18,11 +18,29 @@ Contributors:
 
 #include "config.h"
 
+#include <stdint.h>
 #include <string.h>
+#include <time.h>
 
 #include "mosquitto_broker_internal.h"
 #include "mosquitto/broker.h"
 #include "utlist.h"
+
+
+static void plugin_tick__monotonic_ns(time_t *s, long *ns)
+{
+#ifdef CLOCK_MONOTONIC
+	struct timespec tp;
+
+	if(clock_gettime(CLOCK_MONOTONIC, &tp) == 0){
+		*s = tp.tv_sec;
+		*ns = tp.tv_nsec;
+		return;
+	}
+#endif
+	*s = mosquitto_time();
+	*ns = 0;
+}
 
 
 static void plugin__handle_tick_single(struct mosquitto__security_options *opts)
@@ -34,21 +52,32 @@ static void plugin__handle_tick_single(struct mosquitto__security_options *opts)
 
 	// Using DL_FOREACH_SAFE here, as tick callbacks might unregister themself
 	DL_FOREACH_SAFE(opts->plugin_callbacks.tick, cb_base, cb_next){
-		mosquitto_time_ns(&event_data.now_s, &event_data.now_ns);
+		time_t mono_s;
+		long mono_ns;
 
-		if(mosquitto_time_cmp(event_data.now_s, event_data.now_ns,
-				cb_base->data.next_tick.tv_sec, cb_base->data.next_tick.tv_nsec) > 0){
+		plugin_tick__monotonic_ns(&mono_s, &mono_ns);
 
+		if(mosquitto_time_cmp(mono_s, mono_ns,
+				cb_base->data.next_tick.tv_sec, cb_base->data.next_tick.tv_nsec) >= 0){
+
+			mosquitto_time_ns(&event_data.now_s, &event_data.now_ns);
 			event_data.next_s = 0;
 			event_data.next_ms = 0;
 			cb_base->cb(MOSQ_EVT_TICK, &event_data, cb_base->userdata);
 			loop__update_next_event(event_data.next_s * 1000 + event_data.next_ms);
 
-			cb_base->data.next_tick.tv_sec = event_data.now_s + event_data.next_s;
-			cb_base->data.next_tick.tv_nsec = event_data.now_ns + 1000000*event_data.next_ms;
-			if(cb_base->data.next_tick.tv_nsec > 1000000000){
-				cb_base->data.next_tick.tv_nsec -= 1000000000;
-				cb_base->data.next_tick.tv_sec += 1;
+			cb_base->data.next_tick.tv_sec = mono_s + event_data.next_s;
+			cb_base->data.next_tick.tv_nsec = mono_ns + 1000000L * event_data.next_ms;
+			if(cb_base->data.next_tick.tv_nsec >= 1000000000L){
+				cb_base->data.next_tick.tv_sec += cb_base->data.next_tick.tv_nsec / 1000000000L;
+				cb_base->data.next_tick.tv_nsec %= 1000000000L;
+			}
+		}else{
+			int64_t diff_ns = (int64_t)(cb_base->data.next_tick.tv_sec - mono_s) * 1000000000LL
+					+ (int64_t)(cb_base->data.next_tick.tv_nsec - mono_ns);
+			if(diff_ns > 0){
+				time_t remaining_ms = (time_t)((diff_ns + 999999LL) / 1000000LL);
+				loop__update_next_event(remaining_ms);
 			}
 		}
 	}

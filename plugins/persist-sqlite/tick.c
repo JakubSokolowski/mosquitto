@@ -26,6 +26,34 @@ Contributors:
 #include "persist_sqlite.h"
 
 
+int persist_sqlite__flush(struct mosquitto_sqlite *ms)
+{
+	int rc;
+
+	if(ms->event_count == 0){
+		return MOSQ_ERR_SUCCESS;
+	}
+
+	rc = sqlite3_exec(ms->db, "END;", NULL, NULL, NULL);
+	if(rc != SQLITE_OK){
+		mosquitto_log_printf(MOSQ_LOG_ERR, "Sqlite persistence: Error committing transaction: %s", sqlite3_errstr(rc));
+		if(sqlite3_get_autocommit(ms->db)){
+			sqlite3_exec(ms->db, "BEGIN;", NULL, NULL, NULL);
+		}
+		return MOSQ_ERR_UNKNOWN;
+	}
+
+	ms->event_count = 0;
+
+	rc = sqlite3_exec(ms->db, "BEGIN;", NULL, NULL, NULL);
+	if(rc != SQLITE_OK){
+		mosquitto_log_printf(MOSQ_LOG_WARNING, "Sqlite persistence: Error starting transaction: %s", sqlite3_errstr(rc));
+	}
+
+	return MOSQ_ERR_SUCCESS;
+}
+
+
 int persist_sqlite__tick_cb(int event, void *event_data, void *userdata)
 {
 	struct mosquitto_evt_tick *ed = event_data;
@@ -33,11 +61,7 @@ int persist_sqlite__tick_cb(int event, void *event_data, void *userdata)
 
 	UNUSED(event);
 
-	if(ms->event_count > 0){
-		ms->event_count = 0;
-		sqlite3_exec(ms->db, "END;", NULL, NULL, NULL);
-		sqlite3_exec(ms->db, "BEGIN;", NULL, NULL, NULL);
-	}
+	persist_sqlite__flush(ms);
 
 	ed->next_s = ms->flush_period;
 

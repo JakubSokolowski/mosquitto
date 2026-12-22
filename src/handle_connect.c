@@ -105,9 +105,19 @@ int connect__on_authorised(struct mosquitto *context, void *auth_data_out, uint1
 		}
 
 		if(context->clean_start == true){
-			sub__clean_session(found_context);
+			uint32_t old_session_expiry_interval = found_context->session_expiry_interval;
 			found_context->session_expiry_interval = MQTT_SESSION_EXPIRY_IMMEDIATE;
-			plugin_persist__handle_client_delete(found_context);
+			rc = plugin_persist__handle_client_delete(found_context);
+			if(rc != MOSQ_ERR_SUCCESS){
+				found_context->session_expiry_interval = old_session_expiry_interval;
+				if(context->protocol == mosq_p_mqtt5){
+					send__connack(context, 0, MQTT_RC_SERVER_UNAVAILABLE, NULL);
+				}else{
+					send__connack(context, 0, CONNACK_REFUSED_SERVER_UNAVAILABLE, NULL);
+				}
+				goto error;
+			}
+			sub__clean_session(found_context);
 		}
 		context->is_persisted = found_context->is_persisted;
 		found_context->is_persisted = false; /* stops persistence for context being removed */

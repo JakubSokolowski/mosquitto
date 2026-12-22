@@ -76,41 +76,91 @@ int persist_sqlite__client_remove_cb(int event, void *event_data, void *userdata
 {
 	struct mosquitto_evt_persist_client *ed = event_data;
 	struct mosquitto_sqlite *ms = userdata;
-	int rc = 1;
+	int rc;
 
 	UNUSED(event);
 
+	/* Commit any prior unrelated batched events first so a failure below
+	 * can roll back only this client's deletion without dropping prior writes. */
+	rc = persist_sqlite__flush(ms);
+	if(rc != MOSQ_ERR_SUCCESS){
+		return rc;
+	}
+
+	if(sqlite3_get_autocommit(ms->db)){
+		if(sqlite3_exec(ms->db, "BEGIN;", NULL, NULL, NULL) != SQLITE_OK){
+			return MOSQ_ERR_UNKNOWN;
+		}
+	}
+
+	rc = MOSQ_ERR_UNKNOWN;
 	if(sqlite3_bind_text(ms->subscription_clear_stmt, 1,
 			ed->data.clientid, (int)strlen(ed->data.clientid), SQLITE_STATIC) == SQLITE_OK){
 
 		ms->event_count++;
-		rc = sqlite3_step(ms->subscription_clear_stmt);
-		sqlite3_reset(ms->subscription_clear_stmt);
-		if(rc == SQLITE_DONE){
+		if(sqlite3_step(ms->subscription_clear_stmt) == SQLITE_DONE){
 			rc = MOSQ_ERR_SUCCESS;
-		}else{
-			rc = MOSQ_ERR_UNKNOWN;
 		}
+	}
+	sqlite3_reset(ms->subscription_clear_stmt);
+	if(rc != MOSQ_ERR_SUCCESS){
+		goto rollback;
 	}
 
 	/* Delete base msgs before deletion of client_msgs as the query will iterate over the client_msgs table */
-	persist_sqlite__base_msg_clear(ms, ed->data.clientid);
-	persist_sqlite__client_msg_clear(ms, ed->data.clientid);
+	rc = persist_sqlite__base_msg_clear(ms, ed->data.clientid);
+	if(rc != MOSQ_ERR_SUCCESS){
+		goto rollback;
+	}
+	rc = persist_sqlite__client_msg_clear(ms, ed->data.clientid);
+	if(rc != MOSQ_ERR_SUCCESS){
+		goto rollback;
+	}
 
+	rc = MOSQ_ERR_UNKNOWN;
+	if(sqlite3_bind_text(ms->will_remove_stmt, 1,
+			ed->data.clientid, (int)strlen(ed->data.clientid), SQLITE_STATIC) == SQLITE_OK){
+
+		ms->event_count++;
+		if(sqlite3_step(ms->will_remove_stmt) == SQLITE_DONE){
+			rc = MOSQ_ERR_SUCCESS;
+		}
+	}
+	sqlite3_reset(ms->will_remove_stmt);
+	if(rc != MOSQ_ERR_SUCCESS){
+		goto rollback;
+	}
+
+	rc = MOSQ_ERR_UNKNOWN;
 	if(sqlite3_bind_text(ms->client_remove_stmt, 1,
 			ed->data.clientid, (int)strlen(ed->data.clientid), SQLITE_STATIC) == SQLITE_OK){
 
 		ms->event_count++;
-		rc = sqlite3_step(ms->client_remove_stmt);
-		sqlite3_reset(ms->client_remove_stmt);
-		if(rc == SQLITE_DONE){
+		if(sqlite3_step(ms->client_remove_stmt) == SQLITE_DONE){
 			rc = MOSQ_ERR_SUCCESS;
-		}else{
-			rc = MOSQ_ERR_UNKNOWN;
 		}
 	}
+	sqlite3_reset(ms->client_remove_stmt);
+	if(rc != MOSQ_ERR_SUCCESS){
+		goto rollback;
+	}
 
-	return rc;
+	/* Durably commit session deletion immediately so a crash/power loss
+	 * before the next flush_period tick cannot resurrect an ended session. */
+	rc = persist_sqlite__flush(ms);
+	if(rc != MOSQ_ERR_SUCCESS){
+		goto rollback;
+	}
+
+	return MOSQ_ERR_SUCCESS;
+
+rollback:
+	if(!sqlite3_get_autocommit(ms->db)){
+		sqlite3_exec(ms->db, "ROLLBACK;", NULL, NULL, NULL);
+	}
+	ms->event_count = 0;
+	sqlite3_exec(ms->db, "BEGIN;", NULL, NULL, NULL);
+	return MOSQ_ERR_UNKNOWN;
 }
 
 

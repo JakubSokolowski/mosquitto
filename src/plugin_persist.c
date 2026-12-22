@@ -128,23 +128,23 @@ void plugin_persist__handle_client_update(struct mosquitto *context)
 }
 
 
-void plugin_persist__handle_client_delete(struct mosquitto *context)
+int plugin_persist__handle_client_delete(struct mosquitto *context)
 {
 	struct mosquitto_evt_persist_client event_data;
 	struct mosquitto__callback *cb_base, *cb_next;
 	struct mosquitto__security_options *opts;
+	int rc = MOSQ_ERR_SUCCESS;
 
 	if(context->id == NULL
 			|| context->state == mosq_cs_duplicate
 			|| db.shutdown){
-		return;
+		return MOSQ_ERR_SUCCESS;
 	}
-
-	plugin_persist__handle_will_delete(context);
 
 	if(context->is_persisted == false
 			|| context->session_expiry_interval != MQTT_SESSION_EXPIRY_IMMEDIATE){
-		return;
+		plugin_persist__handle_will_delete(context);
+		return MOSQ_ERR_SUCCESS;
 	}
 
 	opts = &db.config->security_options;
@@ -152,9 +152,16 @@ void plugin_persist__handle_client_delete(struct mosquitto *context)
 	event_data.data.clientid = context->id;
 
 	DL_FOREACH_SAFE(opts->plugin_callbacks.persist_client_delete, cb_base, cb_next){
-		cb_base->cb(MOSQ_EVT_PERSIST_CLIENT_DELETE, &event_data, cb_base->userdata);
+		int cb_rc = cb_base->cb(MOSQ_EVT_PERSIST_CLIENT_DELETE, &event_data, cb_base->userdata);
+		if(cb_rc != MOSQ_ERR_SUCCESS && rc == MOSQ_ERR_SUCCESS){
+			rc = cb_rc;
+		}
 	}
-	context->is_persisted = false;
+	if(rc == MOSQ_ERR_SUCCESS){
+		plugin_persist__handle_will_delete(context);
+		context->is_persisted = false;
+	}
+	return rc;
 }
 
 
@@ -437,7 +444,7 @@ void plugin_persist__handle_will_delete(struct mosquitto *context)
 
 	opts = &db.config->security_options;
 	DL_FOREACH_SAFE(opts->plugin_callbacks.persist_will_delete, cb_base, cb_next){
-		cb_base->cb(MOSQ_EVT_PERSIST_WILL_ADD, &event_data, cb_base->userdata);
+		cb_base->cb(MOSQ_EVT_PERSIST_WILL_DELETE, &event_data, cb_base->userdata);
 	}
 
 }
