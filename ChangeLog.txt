@@ -5,6 +5,11 @@
 - Fix bridge notifications not taking the receive-maximum quota into account.
 - Fix incorrect number of messages being sent to a bridge in the case that its
   receive-maximum was reduced when it reconnected.
+- Fix wills with a will delay interval being sent when the broker is shutdown,
+  even though the client session is persisted. They are now persisted, and sent
+  after the delay if the client doesn't reconnect to the restarted broker.
+- Fix restored wills not being sent until the session expired, rather than after
+  the will delay interval, when using a persistence plugin.
 
 # libcommon
 - Fix out of bounds read on mosquitto_trimblanks empty string.

@@ -137,6 +137,7 @@ msg_sequence_test:
 	./07-will-delay-session-expiry-0.py
 	./07-will-delay-session-expiry.py
 	./07-will-delay-session-expiry2.py
+	./07-will-delay-shutdown.py
 	./07-will-delay.py
 	./07-will-disconnect-with-will.py
 	./07-will-no-flag.py
@@ -285,6 +286,7 @@ PERSIST_TESTS = \
 	./15-persist-client-v5-0.py \
 	./15-persist-client-will-clean.py \
 	./15-persist-client-will-persistent.py \
+	./15-persist-client-will-shutdown.py \
 	./15-persist-publish-properties-v5-0.py \
 	./15-persist-retain-clear.py \
 	./15-persist-retain-v3-1-1.py \

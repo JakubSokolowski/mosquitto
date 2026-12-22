@@ -86,6 +86,15 @@ static void free__sub(struct P_sub *chunk)
 }
 
 
+static void free__will(struct P_will *chunk)
+{
+	mosquitto_free(chunk->clientid);
+	mosquitto_free(chunk->topic);
+	mosquitto_free(chunk->payload);
+	mosquitto_property_free_all(&chunk->properties);
+}
+
+
 static void free__client(struct P_client *chunk)
 {
 	free(chunk->username);
@@ -404,6 +413,25 @@ static int dump__sub_chunk_process(FILE *db_fd, uint32_t length)
 }
 
 
+static int dump__will_chunk_process(FILE *db_fd, uint32_t length)
+{
+	struct P_will chunk;
+
+	memset(&chunk, 0, sizeof(struct P_will));
+	if(persist__chunk_will_read_v6(db_fd, &chunk, length)){
+		fprintf(stderr, "Error: Corrupt persistent database.\n");
+		return 1;
+	}
+
+	if(do_print){
+		print__will(&chunk, length);
+	}
+	free__will(&chunk);
+
+	return 0;
+}
+
+
 static void report_client_stats(void)
 {
 	if(client_stats){
@@ -549,6 +577,12 @@ int main(int argc, char *argv[])
 
 				case DB_CHUNK_CLIENT:
 					if(dump__client_chunk_process(fd, length)){
+						goto error;
+					}
+					break;
+
+				case DB_CHUNK_WILL:
+					if(dump__will_chunk_process(fd, length)){
 						goto error;
 					}
 					break;

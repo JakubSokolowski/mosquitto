@@ -23,6 +23,7 @@ Contributors:
 #include <utlist.h>
 
 #include "mosquitto_broker_internal.h"
+#include "will_mosq.h"
 
 static struct will_delay_list *delay_list = NULL;
 static time_t last_check = 0;
@@ -40,7 +41,7 @@ static int will_delay__cmp(struct will_delay_list *i1, struct will_delay_list *i
 }
 
 
-int will_delay__add(struct mosquitto *context)
+static int will_delay__insert(struct mosquitto *context, time_t will_delay_time)
 {
 	struct will_delay_list *item;
 
@@ -55,24 +56,86 @@ int will_delay__add(struct mosquitto *context)
 
 	item->context = context;
 	context->will_delay_entry = item;
-	item->context->will_delay_time = db.now_real_s + item->context->will_delay_interval;
+	context->will_delay_time = will_delay_time;
 
 	DL_INSERT_INORDER(delay_list, item, will_delay__cmp);
 
-	loop__update_next_event(item->context->will_delay_interval*1000);
+	return MOSQ_ERR_SUCCESS;
+}
+
+
+int will_delay__add(struct mosquitto *context)
+{
+	int rc;
+
+	if(context->will_delay_entry){
+		return MOSQ_ERR_SUCCESS;
+	}
+
+	rc = will_delay__insert(context, db.now_real_s + context->will_delay_interval);
+	if(rc){
+		return rc;
+	}
+
+	loop__update_next_event((time_t)context->will_delay_interval*1000);
 	plugin_persist__handle_client_update(context);
 
 	return MOSQ_ERR_SUCCESS;
 }
 
 
-/* Call on broker shutdown only */
-void will_delay__send_all(void)
+/* Call on broker startup only, after all persisted clients have been loaded.
+ *
+ * Restart the delay for every restored will. A client that was still connected
+ * when the broker stopped unexpectedly has no will_delay_time, so its network
+ * connection is considered closed as of now. */
+void will_delay__restore(void)
+{
+	struct mosquitto *context, *context_tmp;
+
+	HASH_ITER(hh_id, db.contexts_by_id, context, context_tmp){
+		if(context->will == NULL || context->will_delay_interval == 0){
+			continue;
+		}
+		if(context->will_delay_time > 0){
+			will_delay__insert(context, context->will_delay_time);
+		}else{
+			will_delay__add(context);
+		}
+	}
+}
+
+
+/* Will this session, including its will, be available after a clean restart? */
+static bool will_delay__is_persisted(const struct mosquitto *context)
+{
+	if(context->session_expiry_interval == MQTT_SESSION_EXPIRY_IMMEDIATE){
+		return false;
+	}
+#ifdef WITH_PERSISTENCE
+	/* Must match the clients saved by persist__client_save() */
+	if(db.config->persistence && db.config->persistence_filepath && context->clean_start == false){
+		return true;
+	}
+#endif
+	return context->is_persisted && db.config->security_options.plugin_callbacks.persist_will_add;
+}
+
+
+/* Call on broker shutdown only
+ *
+ * If a session does not outlive the broker then it ends now, so its will must
+ * be sent now. Otherwise the will stays pending, to be persisted. */
+void will_delay__send_on_shutdown(void)
 {
 	struct will_delay_list *item, *tmp;
 
 	DL_FOREACH_SAFE(delay_list, item, tmp){
 		struct mosquitto *context = item->context;
+
+		if(will_delay__is_persisted(context)){
+			continue;
+		}
 
 		DL_DELETE(delay_list, item);
 		mosquitto_FREE(item);
@@ -82,6 +145,21 @@ void will_delay__send_all(void)
 		context->will_delay_interval = 0;
 		context->will_delay_entry = NULL;
 		context__send_will(context);
+	}
+}
+
+
+/* Call on broker shutdown only, after pending wills have been persisted.
+ * Discards the in-memory copies so that freeing the clients doesn't send them. */
+void will_delay__clear_all(void)
+{
+	struct will_delay_list *item, *tmp;
+
+	DL_FOREACH_SAFE(delay_list, item, tmp){
+		struct mosquitto *context = item->context;
+
+		will_delay__remove(context);
+		will__clear(context);
 	}
 }
 

@@ -245,6 +245,10 @@ void context__send_will(struct mosquitto *ctxt)
 					&ctxt->will->properties);
 		}
 	}
+	if(ctxt->will && ctxt->in_by_id){
+		/* Don't restore a will that has already been sent or discarded */
+		plugin_persist__handle_will_delete(ctxt);
+	}
 	will__clear(ctxt);
 }
 

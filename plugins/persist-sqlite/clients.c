@@ -124,7 +124,8 @@ int persist_sqlite__client_update_cb(int event, void *event_data, void *userdata
 
 	if(sqlite3_bind_int64(ms->client_update_stmt, 1, ed->data.session_expiry_time) == SQLITE_OK
 			&& sqlite3_bind_int64(ms->client_update_stmt, 2, ed->data.will_delay_time) == SQLITE_OK
-			&& sqlite3_bind_text(ms->client_update_stmt, 3, ed->data.clientid,
+			&& sqlite3_bind_int(ms->client_update_stmt, 3, (int)ed->data.will_delay_interval) == SQLITE_OK
+			&& sqlite3_bind_text(ms->client_update_stmt, 4, ed->data.clientid,
 			(int)strlen(ed->data.clientid), SQLITE_STATIC) == SQLITE_OK
 			){
 

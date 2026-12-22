@@ -328,7 +328,7 @@ static int prepare_statements(struct mosquitto_sqlite *ms)
 	}
 
 	rc = sqlite3_prepare_v3(ms->db,
-			"UPDATE clients SET session_expiry_time=?, will_delay_time=? "
+			"UPDATE clients SET session_expiry_time=?, will_delay_time=?, will_delay_interval=? "
 			"WHERE client_id=?",
 			-1, SQLITE_PREPARE_PERSISTENT,
 			&ms->client_update_stmt, NULL);

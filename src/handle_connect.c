@@ -318,7 +318,12 @@ int connect__on_authorised(struct mosquitto *context, void *auth_data_out, uint1
 		plugin__handle_connect(context);
 
 		if(context->session_expiry_interval != MQTT_SESSION_EXPIRY_IMMEDIATE){
-			plugin_persist__handle_client_add(context);
+			if(context->is_persisted){
+				/* Resumed session, replace the will of the previous connection */
+				plugin_persist__handle_client_update(context);
+			}else{
+				plugin_persist__handle_client_add(context);
+			}
 		}else if(context->will){
 			plugin_persist__handle_will_add(context);
 		}

@@ -337,13 +337,13 @@ static void post_shutdown_cleanup(void)
 {
 	struct mosquitto *ctxt, *ctxt_tmp;
 
-	/* FIXME - this isn't quite right, all wills with will delay zero should be
-	 * sent now, but those with positive will delay should be persisted and
-	 * restored, pending the client reconnecting in time. */
+	/* Wills with no delay are sent now. Those with a delay are only sent now if
+	 * their session isn't persisted, otherwise they are persisted and restored,
+	 * pending the client reconnecting in time. */
 	HASH_ITER(hh_id, db.contexts_by_id, ctxt, ctxt_tmp){
 		context__send_will(ctxt);
 	}
-	will_delay__send_all();
+	will_delay__send_on_shutdown();
 	session_expiry__add_on_shutdown();
 
 	/* Set to true only after persistence events have been processed */
@@ -355,6 +355,7 @@ static void post_shutdown_cleanup(void)
 #ifdef WITH_PERSISTENCE
 	persist__backup(true);
 #endif
+	will_delay__clear_all();
 	session_expiry__remove_all();
 
 	listeners__stop();
@@ -542,6 +543,7 @@ int main(int argc, char *argv[])
 	}
 
 	plugin_persist__handle_restore();
+	will_delay__restore();
 	session_expiry__check();
 	retain__expire(&db.retains);
 	db__msg_store_compact();

@@ -149,3 +149,16 @@ void print__sub(struct P_sub *chunk, uint32_t length)
 }
 
 
+void print__will(struct P_will *chunk, uint32_t length)
+{
+	printf("DB_CHUNK_WILL:\n");
+	printf("\tLength: %u\n", length);
+	printf("\tClient ID: %s\n", chunk->clientid);
+	printf("\tTopic: %s\n", chunk->topic);
+	printf("\tQoS: %d\n", chunk->F.qos);
+	printf("\tRetain: %d\n", chunk->F.retain);
+	printf("\tPayload Length: %u\n", chunk->F.payloadlen);
+	printf("\tWill delay time: %" PRId64 "\n", chunk->F.will_delay_time);
+	printf("\tWill delay interval: %u\n", chunk->F.will_delay_interval);
+	print__properties(chunk->properties);
+}

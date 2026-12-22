@@ -31,6 +31,7 @@ extern const unsigned char magic[15];
 #define DB_CHUNK_RETAIN 4
 #define DB_CHUNK_SUB 5
 #define DB_CHUNK_CLIENT 6
+#define DB_CHUNK_WILL 7 /* Ignored with a warning by versions that don't support it */
 /* End DB read/write */
 
 #define read_e(f, b, c) if(fread(b, 1, c, f) != c){ rc = MOSQ_ERR_UNKNOWN; goto error; }
@@ -145,6 +146,27 @@ struct P_retain {
 };
 
 
+/* A delayed will, pending at the time of a clean shutdown */
+struct PF_will {
+	int64_t will_delay_time;
+	uint32_t will_delay_interval;
+	uint32_t expiry_interval;
+	uint32_t payloadlen;
+	uint16_t id_len;
+	uint16_t topic_len;
+	uint8_t qos;
+	uint8_t retain;
+	uint8_t padding[6];
+};
+struct P_will {
+	struct PF_will F;
+	char *clientid;
+	char *topic;
+	void *payload;
+	mosquitto_property *properties;
+};
+
+
 int persist__read_string_len(FILE *db_fptr, char **str, uint16_t len);
 int persist__read_string(FILE *db_fptr, char **str);
 
@@ -165,6 +187,7 @@ int persist__chunk_client_msg_read_v56(FILE *db_fptr, struct P_client_msg *chunk
 int persist__chunk_base_msg_read_v56(FILE *db_fptr, struct P_base_msg *chunk, uint32_t length);
 int persist__chunk_retain_read_v56(FILE *db_fptr, struct P_retain *chunk);
 int persist__chunk_sub_read_v56(FILE *db_fptr, struct P_sub *chunk);
+int persist__chunk_will_read_v6(FILE *db_fptr, struct P_will *chunk, uint32_t length);
 
 int persist__chunk_cfg_write_v6(FILE *db_fptr, struct PF_cfg *chunk);
 int persist__chunk_client_write_v6(FILE *db_fptr, struct P_client *chunk);
@@ -172,5 +195,6 @@ int persist__chunk_client_msg_write_v6(FILE *db_fptr, struct P_client_msg *chunk
 int persist__chunk_message_store_write_v6(FILE *db_fptr, struct P_base_msg *chunk);
 int persist__chunk_retain_write_v6(FILE *db_fptr, struct P_retain *chunk);
 int persist__chunk_sub_write_v6(FILE *db_fptr, struct P_sub *chunk);
+int persist__chunk_will_write_v6(FILE *db_fptr, struct P_will *chunk);
 
 #endif

@@ -44,6 +44,7 @@ static long retained_count = 0;
 static long client_count = 0;
 static long subscription_count = 0;
 static long client_msg_count = 0;
+static long will_count = 0;
 
 static int persist__restore_sub(const struct mosquitto_subscription *sub);
 
@@ -406,6 +407,61 @@ static int persist__sub_chunk_restore(FILE *db_fptr)
 }
 
 
+static int persist__will_chunk_restore(FILE *db_fptr, uint32_t length)
+{
+	struct P_will chunk;
+	struct mosquitto *context;
+	struct mosquitto_message_all *will;
+	int rc;
+
+	memset(&chunk, 0, sizeof(struct P_will));
+
+	rc = persist__chunk_will_read_v6(db_fptr, &chunk, length);
+	if(rc){
+		return rc;
+	}
+
+	HASH_FIND(hh_id, db.contexts_by_id, chunk.clientid, strlen(chunk.clientid), context);
+	if(!context || context->will){
+		log__printf(NULL, MOSQ_LOG_WARNING, "Warning: Persistence file contains a will with no matching client. File may be corrupt.");
+		goto cleanup;
+	}
+
+	will = mosquitto_calloc(1, sizeof(struct mosquitto_message_all));
+	if(!will){
+		log__printf(NULL, MOSQ_LOG_ERR, "Error: Out of memory.");
+		rc = MOSQ_ERR_NOMEM;
+		goto cleanup;
+	}
+
+	/* topic, payload, and properties are now owned by the will */
+	will->msg.topic = chunk.topic;
+	will->msg.payload = chunk.payload;
+	will->msg.payloadlen = (int)chunk.F.payloadlen;
+	will->msg.qos = chunk.F.qos;
+	will->msg.retain = chunk.F.retain;
+	will->properties = chunk.properties;
+	will->expiry_interval = chunk.F.expiry_interval;
+	chunk.topic = NULL;
+	chunk.payload = NULL;
+	chunk.properties = NULL;
+
+	context->will = will;
+	context->will_delay_interval = chunk.F.will_delay_interval;
+	context->will_delay_time = (time_t)chunk.F.will_delay_time;
+	/* Only MQTT v5 clients can have a delayed will */
+	context->protocol = mosq_p_mqtt5;
+	will_count++;
+
+cleanup:
+	mosquitto_FREE(chunk.clientid);
+	mosquitto_FREE(chunk.topic);
+	mosquitto_FREE(chunk.payload);
+	mosquitto_property_free_all(&chunk.properties);
+	return rc;
+}
+
+
 int persist__chunk_header_read(FILE *db_fptr, uint32_t *chunk, uint32_t *length)
 {
 	if(db_version == 6 || db_version == 5){
@@ -440,6 +496,7 @@ int persist__restore(void)
 	client_count = 0;
 	subscription_count = 0;
 	client_msg_count = 0;
+	will_count = 0;
 
 	fptr = mosquitto_fopen(db.config->persistence_filepath, "rb", true);
 	if(fptr == NULL){
@@ -541,6 +598,14 @@ int persist__restore(void)
 					}
 					break;
 
+				case DB_CHUNK_WILL:
+					rc = persist__will_chunk_restore(fptr, length);
+					if(rc){
+						fclose(fptr);
+						return rc;
+					}
+					break;
+
 				default:
 					log__printf(NULL, MOSQ_LOG_WARNING, "Warning: Unsupported chunk \"%d\" in persistent database file. Ignoring.", chunk);
 					if(fseek(fptr, length, SEEK_CUR) < 0){
@@ -562,6 +627,7 @@ int persist__restore(void)
 	log__printf(NULL, MOSQ_LOG_INFO, "Restored %ld clients", client_count);
 	log__printf(NULL, MOSQ_LOG_INFO, "Restored %ld subscriptions", subscription_count);
 	log__printf(NULL, MOSQ_LOG_INFO, "Restored %ld client messages", client_msg_count);
+	log__printf(NULL, MOSQ_LOG_INFO, "Restored %ld wills", will_count);
 
 	return rc;
 error:

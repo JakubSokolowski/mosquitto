@@ -75,6 +75,9 @@ int handle__disconnect(struct mosquitto *context)
 	if(reason_code == MQTT_RC_DISCONNECT_WITH_WILL_MSG){
 		mosquitto__set_state(context, mosq_cs_disconnect_with_will);
 	}else{
+		if(context->will){
+			plugin_persist__handle_will_delete(context);
+		}
 		will__clear(context);
 		mosquitto__set_state(context, mosq_cs_disconnecting);
 	}

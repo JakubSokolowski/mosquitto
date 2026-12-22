@@ -991,7 +991,9 @@ int proxy_v1__read(struct mosquitto *context);
  * ============================================================ */
 int will_delay__add(struct mosquitto *context);
 void will_delay__check(void);
-void will_delay__send_all(void);
+void will_delay__restore(void);
+void will_delay__send_on_shutdown(void);
+void will_delay__clear_all(void);
 void will_delay__remove(struct mosquitto *mosq);
 
 /* ============================================================

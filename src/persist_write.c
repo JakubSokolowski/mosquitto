@@ -152,7 +152,30 @@ static int persist__message_store_save(FILE *db_fptr)
 }
 
 
-static int persist__client_save(FILE *db_fptr)
+static int persist__will_save(FILE *db_fptr, struct mosquitto *context)
+{
+	struct P_will chunk;
+
+	memset(&chunk, 0, sizeof(struct P_will));
+
+	chunk.F.will_delay_time = context->will_delay_time;
+	chunk.F.will_delay_interval = context->will_delay_interval;
+	chunk.F.expiry_interval = context->will->expiry_interval;
+	chunk.F.payloadlen = (uint32_t)context->will->msg.payloadlen;
+	chunk.F.id_len = (uint16_t)strlen(context->id);
+	chunk.F.topic_len = (uint16_t)strlen(context->will->msg.topic);
+	chunk.F.qos = (uint8_t)context->will->msg.qos;
+	chunk.F.retain = context->will->msg.retain;
+	chunk.clientid = context->id;
+	chunk.topic = context->will->msg.topic;
+	chunk.payload = context->will->msg.payload;
+	chunk.properties = context->will->properties;
+
+	return persist__chunk_will_write_v6(db_fptr, &chunk);
+}
+
+
+static int persist__client_save(FILE *db_fptr, bool shutdown)
 {
 	struct mosquitto *context, *ctxt_tmp;
 	struct P_client chunk;
@@ -214,6 +237,15 @@ static int persist__client_save(FILE *db_fptr)
 			}
 			if(persist__client_messages_save(db_fptr, context, context->msgs_out.queued)){
 				return 1;
+			}
+
+			/* Pending wills are only saved on shutdown. If the broker stopped
+			 * unexpectedly, an older save could hold a will that has since been
+			 * cancelled by the client reconnecting. */
+			if(shutdown && context->will && context->will_delay_entry){
+				if(persist__will_save(db_fptr, context)){
+					return 1;
+				}
 			}
 		}
 	}
@@ -385,7 +417,7 @@ static int persist__write_data(FILE *db_fptr, void *user_data)
 		goto error;
 	}
 
-	if(persist__client_save(db_fptr)
+	if(persist__client_save(db_fptr, shutdown)
 			|| persist__subs_save_all(db_fptr)
 			|| persist__retain_save_all(db_fptr)){
 		goto error;
